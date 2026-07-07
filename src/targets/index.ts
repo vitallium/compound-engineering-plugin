@@ -2,9 +2,11 @@ import type { ClaudePlugin } from "../types/claude"
 import { convertClaudeToOpenCode, type ClaudeToOpenCodeOptions } from "../converters/claude-to-opencode"
 import { convertClaudeToCodex } from "../converters/claude-to-codex"
 import { convertClaudeToPi } from "../converters/claude-to-pi"
+import { convertClaudeToVibe } from "../converters/claude-to-vibe"
 import { writeOpenCodeBundle } from "./opencode"
 import { writeCodexBundle } from "./codex"
 import { writePiBundle } from "./pi"
+import { writeVibeBundle } from "./vibe"
 
 export type TargetScope = "global" | "workspace"
 
@@ -64,5 +66,14 @@ export const targets: Record<string, TargetHandler> = {
     implemented: true,
     convert: convertClaudeToPi as TargetHandler["convert"],
     write: writePiBundle as TargetHandler["write"],
+  },
+  vibe: {
+    name: "vibe",
+    implemented: true,
+    defaultScope: "global",
+    supportedScopes: ["global", "workspace"],
+    convert: convertClaudeToVibe as TargetHandler["convert"],
+    write: ((outputRoot, bundle, scope) =>
+      writeVibeBundle(outputRoot, bundle as Parameters<typeof writeVibeBundle>[1], scope)) as TargetHandler["write"],
   },
 }
