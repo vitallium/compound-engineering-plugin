@@ -59,6 +59,8 @@ describe("release preview", () => {
     await writeFile(path.join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await mkdir(path.join(root, ".devin-plugin"), { recursive: true })
     await writeFile(path.join(root, ".devin-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await mkdir(path.join(root, ".vibe-plugin"), { recursive: true })
+    await writeFile(path.join(root, ".vibe-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, "plugin.json"), JSON.stringify({ version: "3.13.0" }))
     await writeFile(
       path.join(root, ".claude-plugin", "marketplace.json"),
@@ -88,6 +90,8 @@ describe("release preview", () => {
     await writeFile(path.join(root, ".kimi-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, ".devin-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await mkdir(path.join(root, ".vibe-plugin"), { recursive: true })
+    await writeFile(path.join(root, ".vibe-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(
       path.join(root, ".claude-plugin", "marketplace.json"),
@@ -117,6 +121,8 @@ describe("release preview", () => {
     await writeFile(path.join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await mkdir(path.join(root, ".devin-plugin"), { recursive: true })
     await writeFile(path.join(root, ".devin-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await mkdir(path.join(root, ".vibe-plugin"), { recursive: true })
+    await writeFile(path.join(root, ".vibe-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(
       path.join(root, ".claude-plugin", "marketplace.json"),
@@ -146,6 +152,8 @@ describe("release preview", () => {
     await writeFile(path.join(root, ".kimi-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, ".devin-plugin", "plugin.json"), JSON.stringify({ version: "3.13.0" }))
+    await mkdir(path.join(root, ".vibe-plugin"), { recursive: true })
+    await writeFile(path.join(root, ".vibe-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(path.join(root, "plugin.json"), JSON.stringify({ version: "3.13.1" }))
     await writeFile(
       path.join(root, ".claude-plugin", "marketplace.json"),
@@ -157,6 +165,37 @@ describe("release preview", () => {
     )
 
     await expect(loadCurrentVersions(root)).rejects.toThrow(".devin-plugin/plugin.json version 3.13.0")
+    await Bun.$`rm -rf ${root}`.quiet()
+  })
+
+  test("rejects Vibe plugin version drift from the root plugin version", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "release-preview-"))
+    await mkdir(path.join(root, ".claude-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".cursor-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".antigravity-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".kimi-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".grok-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".devin-plugin"), { recursive: true })
+    await mkdir(path.join(root, ".vibe-plugin"), { recursive: true })
+
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".antigravity-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".kimi-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".grok-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".devin-plugin", "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(path.join(root, ".vibe-plugin", "plugin.json"), JSON.stringify({ version: "3.13.0" }))
+    await writeFile(path.join(root, "plugin.json"), JSON.stringify({ version: "3.13.1" }))
+    await writeFile(
+      path.join(root, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({ metadata: { version: "3.13.1" } }),
+    )
+    await writeFile(
+      path.join(root, ".cursor-plugin", "marketplace.json"),
+      JSON.stringify({ metadata: { version: "3.13.1" } }),
+    )
+
+    await expect(loadCurrentVersions(root)).rejects.toThrow(".vibe-plugin/plugin.json version 3.13.0")
     await Bun.$`rm -rf ${root}`.quiet()
   })
 })

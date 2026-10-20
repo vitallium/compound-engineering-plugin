@@ -27,6 +27,7 @@ const FILE_COMPONENT_MAP: Array<{ component: ReleaseComponent; prefixes: string[
       ".grok-plugin/",
       ".devin-plugin/plugin.json",
       ".antigravity-plugin/plugin.json",
+      ".vibe-plugin/",
       ".opencode/",
       ".cline/",
       ".pi/",
@@ -191,6 +192,7 @@ export async function loadCurrentVersions(cwd = process.cwd()): Promise<VersionS
   const kimi = await readJson<PluginManifest>(`${cwd}/.kimi-plugin/plugin.json`)
   const grok = await readJson<PluginManifest>(`${cwd}/.grok-plugin/plugin.json`)
   const devin = await readJson<PluginManifest>(`${cwd}/.devin-plugin/plugin.json`)
+  const vibe = await readJson<PluginManifest>(`${cwd}/.vibe-plugin/plugin.json`)
   const marketplace = await readJson<MarketplaceManifest>(`${cwd}/.claude-plugin/marketplace.json`)
   const cursorMarketplace = await readJson<MarketplaceManifest>(`${cwd}/.cursor-plugin/marketplace.json`)
 
@@ -216,6 +218,10 @@ export async function loadCurrentVersions(cwd = process.cwd()): Promise<VersionS
 
   if (root.version !== devin.version) {
     throw new Error(`package.json version ${root.version} does not match .devin-plugin/plugin.json version ${devin.version}`)
+  }
+
+  if (root.version !== vibe.version) {
+    throw new Error(`package.json version ${root.version} does not match .vibe-plugin/plugin.json version ${vibe.version}`)
   }
 
   return {
