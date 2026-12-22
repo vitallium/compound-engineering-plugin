@@ -74,13 +74,13 @@ export default defineCommand({
     defaultModel: {
       type: "string",
       alias: "default-model",
-      description: "Default model for generated agents (Vibe target only)",
+      description: "Default model alias for generated Vibe agents; must exist in the user's Vibe configuration",
     },
     defaultSafety: {
       type: "string",
       default: "safe",
       alias: "default-safety",
-      description: "Default safety level for generated agents: safe | neutral | destructive | yolo (Vibe target only)",
+      description: "Default safety for generated Vibe subagents: safe | neutral | destructive | yolo. Primary agents use Vibe's separately selected approval policy.",
     },
     inferTemperature: {
       type: "boolean",

@@ -16,6 +16,10 @@ bunx @every-env/compound-plugin install compound-engineering --to vibe
 bun run src/index.ts install compound-engineering --to vibe
 ```
 
+## Native Plugin Setup
+
+`bun run vibe:setup` creates a self-contained `.vibe-plugin/skills/` copy and links `.vibe-plugin/` into Vibe's plugin directory. Native registration qualifies skills as `compound-engineering:<name>`, so the packager rewrites invocation-shaped cross-skill references while leaving frontmatter names and paths unchanged. Setup stages and validates the copy before replacement, rolls back on a failed swap, and refuses to recursively remove an unrecognized existing tree. It uses Node filesystem operations and does not require an external `cp` executable.
+
 ## Output Structure
 
 The converter writes artifacts to the Vibe home directory (default `~/.vibe/`):
@@ -43,11 +47,11 @@ Claude Code commands are converted to Vibe skills. Each skill is a single `SKILL
 | Field | Source | Notes |
 |-------|--------|-------|
 | `name` | Command name (normalized) | Lowercase, hyphen-separated, max 64 chars |
-| `description` | Command description | Truncated to 1024 chars |
-| `user-invocable` | `!disableModelInvocation` | `false` if command has `disableModelInvocation: true` |
+| `description` | Command description | Required; falls back to the normalized name and truncates to 1024 chars |
+| `user-invocable` | `userInvocable` / `user-invocable` | Preserved independently; defaults to `true` |
+| `disable-model-invocation` | `disableModelInvocation` / `disable-model-invocation` | Preserved as `true` when set; does not change `user-invocable` |
 | `argument-hint` | Command argument hint | Preserved as-is |
-| `allowed-tools` | Command allowed-tools | Mapped to Vibe tool names |
-| `model` | Command model | Mapped to Vibe model identifier if known |
+| `allowed-tools` | Command allowed-tools | Mapped to available Vibe tool names |
 
 **Name Normalization:**
 
@@ -60,12 +64,12 @@ Claude Code commands are converted to Vibe skills. Each skill is a single `SKILL
 
 **Example:**
 - `workflows:plan` → `workflows-plan`
-- `CE-Review` → `ce-ce-review`
-- `My_Skill` → `ce-my-skill`
+- `CE-Review` → `ce-review`
+- `My_Skill` → `my-skill`
 
 ### Skill Directories
 
-Claude Code skills (directory-based) are copied as-is to the Vibe skills directory, with content transformation applied to all `.md` files.
+Claude Code skills (directory-based) are copied to the normalized Vibe skills directory. The root `SKILL.md` receives the same normalized `name`, required `description`, independent invocation flags, and tool mapping as generated skills; content transformation is applied to all `.md` files. Source `model` fields are omitted because Vibe skill metadata does not support them.
 
 ### Agents
 
@@ -74,9 +78,9 @@ Claude Code agents are split into two files:
 1. **Agent configuration** (`agents/<name>.toml`):
    - `agent_type`: `agent` or `subagent` (from `--agentMode` option)
    - `display_name`: Original agent name
-   - `description`: Agent description
-   - `safety`: Safety level (default: `safe`)
-   - `active_model`: Mapped model identifier
+   - `description`: Agent description, with the normalized name as fallback
+   - `safety`: Safety level for `subagent` profiles only (default: `safe`); primary agents use Vibe's separately selected approval policy
+   - `active_model`: Only the explicit `--defaultModel` value; source model identifiers are omitted
    - `enabled_tools`: Array of allowed tool names
    - `system_prompt_id`: Agent name (references prompt file)
 
@@ -118,45 +122,23 @@ Claude Code tool names are mapped to Vibe CLI tool names:
 |-------------|-----------|
 | `Read` | `read_file` |
 | `Write` | `write_file` |
-| `Edit` | `search_replace` |
-| `Glob` | `bash` |
-| `List` | `list` |
-| `Grep` | `grep` |
+| `Edit`, `codex:edit`, `Patch` | `edit` |
+| `Grep` | Omitted; Vibe has no standalone `grep` tool |
 | `Bash` | `bash` |
 | `WebFetch` | `web_fetch` |
-| `codex:edit` | `search_replace` |
-| `Patch` | `patch` |
-| `Task` | `task` |
+| `WebSearch` | `web_search` |
+| `Agent`, `Task` | `agents.spawn` + `self.wait` |
 | `AskUserQuestion` | `ask_user_question` |
 
 **Notes:**
-- Scoped tool permissions (e.g., `Bash(git status)`) are **not representable** in Vibe CLI: they are omitted from the allow-list with a warning, and the artifact is skipped entirely when no exact whole-tool mapping remains
-- Unknown tools are omitted from the allow-list
+- Unknown tools and retired filter names such as `grep` and `task` are never emitted as Vibe tool names; supported legacy edit aliases map to `edit`. `Grep`, `Glob`, and `List` are omitted rather than broadened to whole-shell `bash` access
+- Delegation emits both `agents.spawn` and `self.wait` because spawn returns immediately and the parent must wait for the child result
+- Skill frontmatter cannot enforce scoped permissions. Scoped declarations are omitted with a warning, and a skill is skipped when no whole-tool mapping remains
+- Subagent profiles preserve only equivalent trailing-prefix Bash scopes: `Bash(git *)` and `Bash(git:*)` become allowlist prefix `git`, and `Bash(git status *)` becomes `git status`, with `permission = "ask"` so nonmatching commands still require approval. `Bash(*)` maps to `permission = "always"`. Exact-only, empty-prefix, and embedded-wildcard rules are omitted because Vibe's command-prefix allowlists cannot represent them without broadening or breaking them. Vibe ignores allowlists in primary-agent files, so primary agents retain only representable whole-tool restrictions and are skipped if none remain
 
-## Model Mapping
+## Model Selection
 
-Known Claude model identifiers are automatically mapped to Vibe model identifiers:
-
-| Claude Model | Vibe Model |
-|--------------|------------|
-| `claude-3-5-sonnet-20250620` | `mistral-large-latest` |
-| `claude-3-5-sonnet` | `mistral-large-latest` |
-| `claude-3-opus-20240229` | `mistral-large-latest` |
-| `claude-3-opus` | `mistral-large-latest` |
-| `claude-3-sonnet-20240229` | `mistral-medium-latest` |
-| `claude-3-sonnet` | `mistral-medium-latest` |
-| `claude-3-haiku-20240307` | `mistral-small-latest` |
-| `claude-3-haiku` | `mistral-small-latest` |
-| `claude-2:1`, `claude-2` | `mistral-medium-latest` |
-| `claude-instant-1.2` | `mistral-small-latest` |
-| `sonnet` | `mistral-medium-latest` |
-| `haiku` | `mistral-small-latest` |
-| `opus` | `mistral-large-latest` |
-
-**Behavior:**
-- Known Claude models are mapped to equivalent Vibe models
-- Unknown Claude models are omitted with a warning, falling back to `--defaultModel` if provided
-- Non-Claude model identifiers are passed through as-is
+Vibe model aliases are defined by the user's Vibe configuration and cannot be resolved reliably during plugin conversion. Source model identifiers are therefore omitted with a warning instead of being mapped or passed through. Agents emit `active_model` only when `--defaultModel` is explicitly provided; that alias must exist in the user's Vibe configuration. Skills never emit a `model` field because Vibe `SkillMetadata` does not support one.
 
 ## Content Transformation
 
@@ -168,13 +150,13 @@ Skill and agent content is transformed to replace Claude-specific patterns with 
 
 ### Tool Names
 - `AskUserQuestion` → `ask_user_question`
-- `ToolSearch` → `grep`
+- `ToolSearch` → `tool search` (tool-neutral guidance)
 - `Glob` → `bash` (in Claude Code context)
-- `Grep` → `grep` (in Claude Code context)
+- `Grep` → `the available search tools` (Vibe has no standalone `grep` tool)
 
 ### Agent/Subagent References
-- `Agent tool` → `task tool`
-- `Agent` (backticked, in tool context) → `task`
+- `Agent tool` → `` `agents.spawn` and `self.wait` ``
+- `Agent` (backticked, in tool context) → `` `agents.spawn` and `self.wait` ``
 - `isolation: "worktree"` → removed (not applicable to Vibe)
 - `subagent` → `task` (in all contexts)
 - `Subagent` → `Task` (capitalized)
@@ -219,8 +201,8 @@ The `--scope` flag controls where artifacts are installed:
 | `--vibe-home <path>` | `$VIBE_HOME` or `~/.vibe` | Custom Vibe home directory |
 | `--scope <global\|workspace>` | `global` | Installation scope |
 | `--agentMode <primary\|subagent>` | `subagent` | Default agent mode |
-| `--defaultModel <model>` | - | Default model for agents |
-| `--defaultSafety <level>` | `safe` | Default safety level |
+| `--defaultModel <model>` | - | Explicit agent model alias; must exist in the user's Vibe configuration |
+| `--defaultSafety <level>` | `safe` | Default safety for subagents; primary agents use Vibe's separately selected approval policy |
 
 ### Install Command Options
 
@@ -234,15 +216,17 @@ Same as convert, plus:
 
 ## Limitations
 
-1. **Scoped Tool Permissions**: Vibe CLI only supports whole-tool permissions. Claude Code's scoped permissions like `Bash(git status)` cannot be represented: they are dropped from the allow-list with a warning, and the affected skill/agent is skipped entirely when nothing convertible remains.
+1. **Scoped Tool Permissions**: Subagents preserve equivalent trailing-prefix Bash allowlists with nonmatching commands still requiring approval. Exact-only rules, empty prefixes, embedded wildcards, skill frontmatter, and primary-agent files cannot represent the source scope safely, so they are omitted with a warning and the artifact is skipped when no whole-tool mapping remains.
 
-2. **Claude Model Identifiers**: Claude-specific model names (e.g., `claude-3-sonnet-20240229`) are not valid Vibe model IDs. Known models are mapped automatically; unknown ones are omitted with a warning.
+2. **Model Identifiers**: Source model names are not resolved against the user's Vibe configuration. They are omitted with a warning; only an explicit `--defaultModel` is written to agents, and skills have no model field.
 
 3. **Claude Hooks**: Claude Code's hook system is not implemented for Vibe CLI. Hooks are omitted with a warning.
 
 4. **MCP Transport Limitations**: Only `stdio`, `http`, and `streamable-http` transports are supported. Other transports (e.g., `sse`) are skipped with a warning.
 
 5. **Name Truncation**: Skill/agent names exceeding 64 characters are truncated with a warning. This is a Vibe CLI limitation.
+
+6. **Retired Tool Filters**: The unified harness does not provide the legacy `grep` or `task` tools. `Grep` declarations are omitted with a warning and artifacts with no remaining capability are skipped; `Agent` and `Task` use the explicit `agents.spawn` and `self.wait` routes instead.
 
 ## Managed Install Manifest
 
@@ -265,6 +249,21 @@ bun test tests/vibe-converter.test.ts tests/vibe-writer.test.ts tests/vibe-conte
 # With parallel execution (as in CI)
 bun run test -- tests/vibe-*.test.ts
 ```
+
+### End-to-end verification
+
+`bun run vibe:verify-e2e` runs the offline harness by default. It copies all real skills plus three synthetic probes into a temporary source tree, runs native setup twice, checks preservation of an unrecognized tree, converts the full inventory and agent fixtures, and verifies names, invocation flags, supported tool routes, model-pin omission, and scoped Bash output. It needs only Bun and writes `report.json`, logs, and generated probe artifacts to a temporary evidence directory.
+
+Live verification is opt-in because it makes real model calls and can bill the configured product:
+
+```bash
+bun run vibe:verify-e2e -- --live
+bun run vibe:verify-e2e -- --live --vibe /path/to/vibe --evidence-dir /tmp/vibe-e2e-evidence
+```
+
+The evidence directory must be empty. `--max-price` defaults to `0.05` USD and `--time-limit` to 90 seconds per session; every session also has fixed turn and token limits. The harness uses temporary `HOME` and `VIBE_HOME` directories, an allowlisted environment, and strict config loading. `MISTRAL_API_KEY` is passed through only when already present and is never printed; otherwise Vibe can use the existing system keyring. Temporary homes are deleted afterward. Retained journals contain synthetic probe sessions and should still be treated as private session data.
+
+Live mode runs twelve headless sessions covering native and converted routing, manual-only invocation, primary and mixed-tool agents, real delegated spawn/wait behavior, and allowed, nonmatching, shell-chained, and word-boundary scoped Bash calls. Assertions use exact final tokens plus structured journal evidence: model-visible inventories computed from source frontmatter, `skill.read` calls and results, child responses, and approval source/type/decision records. Any failed or malformed check exits nonzero; an empty or partial run is not success.
 
 ## References
 

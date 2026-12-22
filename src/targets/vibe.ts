@@ -210,11 +210,12 @@ async function copyVibeSkillDir(
     // unrepresentable. Remove only the manifest-owned artifact; an unowned
     // collision is preserved by the same ownership guard as ordinary updates.
     await cleanupCurrentManagedDirectory(paths.skillsDir, destDir, manifest, SKILLS_GROUP, safeName)
-    console.warn(`Warning: skipping Vibe skill dir "${safeName}"; no exact Vibe tool mapping remains.`)
+    console.warn(`Warning: skipping Vibe skill dir "${safeName}"; no supported whole-tool mapping remains.`)
     return true
   }
   if (await cleanupCurrentManagedDirectory(paths.skillsDir, destDir, manifest, SKILLS_GROUP, safeName)) return true
-  await copySkillDir(skill.sourceDir, destDir, transformSkillContentForVibe, true, transformContentForVibe)
+  const transformSkill = (content: string) => transformSkillContentForVibe(content, sourcePath, safeName)
+  await copySkillDir(skill.sourceDir, destDir, transformSkill, true, transformContentForVibe)
 
   console.log(`  Skill dir: ${safeName}`)
   return false

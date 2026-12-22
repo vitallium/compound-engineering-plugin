@@ -26,7 +26,7 @@ describe("writeVibeBundle", () => {
             agent_type: "agent",
             display_name: "Security Reviewer",
             safety: "safe",
-            enabled_tools: ["bash", "grep"],
+            enabled_tools: ["bash", "read_file"],
             tools: {
               bash: { permission: "always" },
             },
@@ -72,7 +72,7 @@ describe("writeVibeBundle", () => {
 
     const agentToml = await fs.readFile(path.join(tempRoot, ".vibe", "agents", "security-reviewer.toml"), "utf8")
     expect(agentToml).toContain('agent_type = "agent"')
-    expect(agentToml).toContain('enabled_tools = ["bash", "grep"]')
+    expect(agentToml).toContain('enabled_tools = ["bash", "read_file"]')
     expect(agentToml).toContain("[tools.bash]")
     expect(agentToml).toContain('permission = "always"')
 
@@ -129,6 +129,30 @@ describe("writeVibeBundle", () => {
     expect(installed).toContain("Second version.")
   })
 
+  test("writes normalized directory-skill names and required descriptions", async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "vibe-normalized-skill-"))
+    const sourceSkillDir = path.join(tempRoot, "Bad_Name")
+    await fs.mkdir(sourceSkillDir, { recursive: true })
+    await fs.writeFile(
+      path.join(sourceSkillDir, "SKILL.md"),
+      "---\nname: Bad_Name\n---\n\nUse the skill.\n",
+    )
+
+    await writeVibeBundle(tempRoot, {
+      agents: [],
+      generatedSkills: [],
+      skillDirs: [{ name: "bad-name", sourceDir: sourceSkillDir }],
+    })
+
+    const installed = await fs.readFile(
+      path.join(tempRoot, ".vibe", "skills", "bad-name", "SKILL.md"),
+      "utf8",
+    )
+    expect(installed).toContain("name: bad-name")
+    expect(installed).toContain("description: bad-name")
+    expect(installed).not.toContain("name: Bad_Name")
+  })
+
   test("transforms copied reference markdown without adding skill frontmatter", async () => {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "vibe-reference-transform-"))
     const sourceSkillDir = path.join(tempRoot, "source-skill")
@@ -153,7 +177,7 @@ describe("writeVibeBundle", () => {
       path.join(tempRoot, ".vibe", "skills", "ce-promote", "references", "spiral-cli.md"),
       "utf8",
     )
-    expect(reference).toBe("Call `ask_user_question` after `grep` finds the schema.\n")
+    expect(reference).toBe("Call `ask_user_question` after tool search finds the schema.\n")
   })
 
   test("merges managed MCP entries without clobbering user config", async () => {

@@ -133,7 +133,7 @@ describe("convertClaudeToVibe", () => {
     warn.mockRestore()
   })
 
-  test("skips empty explicit tool restrictions and uses a Vibe default for Claude models", () => {
+  test("skips empty explicit tool restrictions and uses only an explicit model default", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
     const emptyRestrictions = convertClaudeToVibe({
       ...fixturePlugin,
@@ -146,13 +146,13 @@ describe("convertClaudeToVibe", () => {
         { ...fixturePlugin.agents[0], model: "claude-sonnet-4-20250514" },
         { ...fixturePlugin.agents[0], name: "Vibe Reviewer", model: "codestral" },
       ],
-    }, { defaultModel: "mistral-large-latest" })
+    }, { defaultModel: "configured-model" })
 
     expect(emptyRestrictions.generatedSkills).toEqual([])
     expect(emptyRestrictions.agents).toEqual([])
-    expect(models.agents[0]?.config.active_model).toBe("mistral-large-latest")
-    expect(models.agents[1]?.config.active_model).toBe("codestral")
-    expect(warn).toHaveBeenCalledTimes(3)
+    expect(models.agents[0]?.config.active_model).toBe("configured-model")
+    expect(models.agents[1]?.config.active_model).toBe("configured-model")
+    expect(warn).toHaveBeenCalledTimes(4)
     warn.mockRestore()
   })
 
@@ -299,7 +299,8 @@ Body here.
     })
   })
 
-  test("maps Claude model identifiers to Vibe model identifiers", () => {
+  test("omits unresolvable source model identifiers from agents and skills", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
     const bundle = convertClaudeToVibe({
       ...fixturePlugin,
       agents: [
@@ -316,11 +317,14 @@ Body here.
       ],
     })
 
-    expect(bundle.agents[0]?.config.active_model).toBe("mistral-medium-latest")
-    expect(bundle.generatedSkills[0]?.content).toContain('model: mistral-small-latest')
+    expect(bundle.agents[0]?.config.active_model).toBeUndefined()
+    expect(bundle.generatedSkills[0]?.content).not.toContain("model:")
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
   })
 
-  test("passes through non-Claude model identifiers", () => {
+  test("does not pass through unverified non-Claude model identifiers", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
     const bundle = convertClaudeToVibe({
       ...fixturePlugin,
       agents: [
@@ -332,16 +336,18 @@ Body here.
       commands: [
         {
           ...fixturePlugin.commands[0],
-          model: "mistral-large-latest",
+          model: "configured-model",
         },
       ],
     })
 
-    expect(bundle.agents[0]?.config.active_model).toBe("codestral")
-    expect(bundle.generatedSkills[0]?.content).toContain('model: mistral-large-latest')
+    expect(bundle.agents[0]?.config.active_model).toBeUndefined()
+    expect(bundle.generatedSkills[0]?.content).not.toContain("model:")
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
   })
 
-  test("respects disableModelInvocation in user-invocable mapping", () => {
+  test("keeps disable-model-invocation independent from user-invocable", () => {
     const bundle = convertClaudeToVibe({
       ...fixturePlugin,
       commands: [
@@ -352,7 +358,21 @@ Body here.
       ],
     })
 
-    expect(bundle.generatedSkills[0]?.content).toContain('user-invocable: false')
+    expect(bundle.generatedSkills[0]?.content).toContain("disable-model-invocation: true")
+    expect(bundle.generatedSkills[0]?.content).toContain("user-invocable: true")
+  })
+
+  test("preserves user-invocable false without disabling model invocation", () => {
+    const bundle = convertClaudeToVibe({
+      ...fixturePlugin,
+      commands: [{
+        ...fixturePlugin.commands[0],
+        userInvocable: false,
+      }],
+    })
+
+    expect(bundle.generatedSkills[0]?.content).toContain("user-invocable: false")
+    expect(bundle.generatedSkills[0]?.content).not.toContain("disable-model-invocation")
   })
 
   test("warns when skill name exceeds 64 characters", () => {
@@ -376,24 +396,46 @@ Body here.
     warn.mockRestore()
   })
 
-  test("adds List and Patch to tool mappings", () => {
+  test("emits only available Vibe tool names without broadening capabilities", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
     const bundle = convertClaudeToVibe({
       ...fixturePlugin,
       commands: [
         {
           ...fixturePlugin.commands[0],
-          allowedTools: ["List", "Patch"],
+          allowedTools: ["Edit", "List", "Glob", "Patch", "WebSearch"],
           sourcePath: "/tmp/plugin/commands/test.md",
         },
       ],
     })
 
     const skill = bundle.generatedSkills[0]
-    expect(skill?.content).toContain("- list")
-    expect(skill?.content).toContain("- patch")
+    expect(skill?.content).toContain("- edit")
+    expect(skill?.content).toContain("- web_search")
+    expect(skill?.content).not.toContain("- bash")
+    expect(skill?.content).not.toContain("search_replace")
+    expect(skill?.content).not.toContain("- list")
+    expect(skill?.content).not.toContain("- patch")
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("List, Glob"))
+    warn.mockRestore()
   })
 
-  test("maps Agent and AskUserQuestion to Vibe task and ask_user_question", () => {
+  test("skips a skill when only unsupported tool mappings remain", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const bundle = convertClaudeToVibe({
+      ...fixturePlugin,
+      commands: [{
+        ...fixturePlugin.commands[0],
+        allowedTools: ["List", "Glob"],
+      }],
+    })
+
+    expect(bundle.generatedSkills).toEqual([])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("skipping Vibe skill"))
+    warn.mockRestore()
+  })
+
+  test("maps delegation to the live spawn and wait routes", () => {
     const bundle = convertClaudeToVibe({
       ...fixturePlugin,
       commands: [
@@ -406,8 +448,47 @@ Body here.
     })
 
     const skill = bundle.generatedSkills[0]
-    expect(skill?.content).toContain("- task")
+    expect(skill?.content).toContain("- agents.spawn")
+    expect(skill?.content).toContain("- self.wait")
     expect(skill?.content).toContain("- ask_user_question")
+    expect(skill?.content).not.toContain("- task")
+  })
+
+  test("omits retired grep and task filter names without broadening access", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const bundle = convertClaudeToVibe({
+      ...fixturePlugin,
+      commands: [{
+        ...fixturePlugin.commands[0],
+        allowedTools: ["Read", "Grep", "grep", "task"],
+      }],
+      agents: [{
+        ...fixturePlugin.agents[0],
+        capabilities: ["Read", "Grep", "grep", "task"],
+      }],
+    })
+
+    expect(bundle.generatedSkills[0]?.content).toContain("- read_file")
+    expect(bundle.generatedSkills[0]?.content).not.toContain("- grep")
+    expect(bundle.generatedSkills[0]?.content).not.toContain("- task")
+    expect(bundle.generatedSkills[0]?.content).not.toContain("- bash")
+    expect(bundle.agents[0]?.config.enabled_tools).toEqual(["read_file"])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Grep, grep, task"))
+    warn.mockRestore()
+  })
+
+  test("skips artifacts whose only remaining tool is retired Grep", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const bundle = convertClaudeToVibe({
+      ...fixturePlugin,
+      commands: [{ ...fixturePlugin.commands[0], allowedTools: ["Grep"] }],
+      agents: [{ ...fixturePlugin.agents[0], capabilities: ["Grep"] }],
+    })
+
+    expect(bundle.generatedSkills).toEqual([])
+    expect(bundle.agents).toEqual([])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no supported Vibe tool mapping exists for: Grep"))
+    warn.mockRestore()
   })
 
   test("truncating a long name never leaves a trailing hyphen", () => {
@@ -429,6 +510,94 @@ Body here.
     expect(skill?.name).not.toMatch(/-$/)
     expect(skill?.name.length).toBeLessThanOrEqual(64)
     expect(skill?.content).toContain(`name: ${"a".repeat(63)}`)
+    warn.mockRestore()
+  })
+
+  test("adds a valid description when a command has none", () => {
+    const bundle = convertClaudeToVibe({
+      ...fixturePlugin,
+      commands: [{
+        ...fixturePlugin.commands[0],
+        name: "No_Description",
+        description: undefined,
+        body: "Body without frontmatter.",
+      }],
+    })
+
+    expect(bundle.generatedSkills[0]?.content).toContain("name: no-description")
+    expect(bundle.generatedSkills[0]?.content).toContain("description: no-description")
+  })
+
+  test("normalizes copied skill names and preserves independent invocation flags", () => {
+    const content = transformSkillContentForVibe(`---
+name: Bad_Name
+description: Bad name
+user-invocable: false
+disable-model-invocation: true
+---
+
+Use the skill.
+`, "/tmp/plugin/skills/Bad_Name/SKILL.md", "bad-name")
+
+    expect(content).toContain("name: bad-name")
+    expect(content).not.toContain("name: Bad_Name")
+    expect(content).toContain("user-invocable: false")
+    expect(content).toContain("disable-model-invocation: true")
+  })
+
+  test("omits ignored primary-agent safety and retains subagent safety", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const primary = convertClaudeToVibe(fixturePlugin, {
+      agentType: "agent",
+      defaultSafety: "yolo",
+    })
+    const subagent = convertClaudeToVibe(fixturePlugin, {
+      agentType: "subagent",
+      defaultSafety: "safe",
+    })
+
+    expect(primary.agents[0]?.config.safety).toBeUndefined()
+    expect(subagent.agents[0]?.config.safety).toBe("safe")
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("approval policy"))
+    warn.mockRestore()
+  })
+
+  test("preserves only equivalent scoped Bash permissions where Vibe enforces them", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const agent = {
+      ...fixturePlugin.agents[0],
+      capabilities: ["Bash(git status *)", "Bash(git diff *)", "Bash(gh:*)"],
+    }
+    const subagent = convertClaudeToVibe({
+      ...fixturePlugin,
+      agents: [agent],
+    }, { agentType: "subagent" })
+    const primary = convertClaudeToVibe({
+      ...fixturePlugin,
+      agents: [agent],
+    }, { agentType: "agent" })
+    const exactOnly = convertClaudeToVibe({
+      ...fixturePlugin,
+      agents: [{ ...agent, capabilities: ["Bash(git status)"] }],
+    }, { agentType: "subagent" })
+    const allowAll = convertClaudeToVibe({
+      ...fixturePlugin,
+      agents: [{ ...agent, capabilities: ["Bash(*)"] }],
+    }, { agentType: "subagent" })
+    const emptyPrefix = convertClaudeToVibe({
+      ...fixturePlugin,
+      agents: [{ ...agent, capabilities: ["Bash(:*)"] }],
+    }, { agentType: "subagent" })
+
+    expect(subagent.agents[0]?.config.enabled_tools).toEqual(["bash"])
+    expect(subagent.agents[0]?.config.tools).toEqual({
+      bash: { permission: "ask", allowlist: ["git status", "git diff", "gh"] },
+    })
+    expect(primary.agents).toEqual([])
+    expect(exactOnly.agents).toEqual([])
+    expect(emptyPrefix.agents).toEqual([])
+    expect(allowAll.agents[0]?.config.tools).toEqual({ bash: { permission: "always" } })
+    expect(warn).toHaveBeenCalled()
     warn.mockRestore()
   })
 })

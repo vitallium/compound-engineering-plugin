@@ -39,8 +39,14 @@ export type VibeAgentConfig = {
   system_prompt_id?: string
   enabled_tools?: string[]
   disabled_tools?: string[]
-  // Per-tool permissions
-  tools?: Record<string, { permission: "always" | "ask" | "never" }>
+  // Per-tool permissions. Subagent profiles may also carry allowlists;
+  // primary-agent profiles ignore them, so the converter does not emit them.
+  tools?: Record<string, {
+    permission: "always" | "ask" | "never"
+    allowlist?: string[]
+    allowlist_extra?: string[]
+    denylist?: string[]
+  }>
   metadata?: Record<string, string>
 }
 

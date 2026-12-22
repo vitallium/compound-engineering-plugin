@@ -109,30 +109,30 @@ describe("transformContentForVibe", () => {
       expect(output).toBe("Use the `ask_user_question` tool")
     })
 
-    test("replaces ToolSearch with grep", () => {
-      const input = "Use ToolSearch to find files"
+    test("replaces ToolSearch with tool-neutral guidance", () => {
+      const input = "Use ToolSearch to find deferred tools"
       const output = transformContentForVibe(input)
-      expect(output).toBe("Use grep to find files")
+      expect(output).toBe("Use tool search to find deferred tools")
     })
 
-    test("replaces backticked ToolSearch", () => {
-      const input = "Use `ToolSearch` to find files"
+    test("replaces backticked ToolSearch without inventing a tool name", () => {
+      const input = "Use `ToolSearch` to find deferred tools"
       const output = transformContentForVibe(input)
-      expect(output).toBe("Use `grep` to find files")
+      expect(output).toBe("Use tool search to find deferred tools")
     })
   })
 
   describe("Agent/subagent tool references", () => {
-    test("replaces Agent tool with task tool", () => {
+    test("replaces Agent tool with the live spawn and wait routes", () => {
       const input = "Use Agent tool for delegation"
       const output = transformContentForVibe(input)
-      expect(output).toBe("Use task tool for delegation")
+      expect(output).toBe("Use `agents.spawn` and `self.wait` for delegation")
     })
 
     test("replaces Claude Code (Agent tool) reference", () => {
       const input = "In Claude Code (`Agent` tool) we do this"
       const output = transformContentForVibe(input)
-      expect(output).toContain("Vibe (`task` tool)")
+      expect(output).toContain("Vibe (`agents.spawn` and `self.wait`)")
     })
 
     test("replaces isolation: worktree pattern", () => {
@@ -216,10 +216,10 @@ describe("transformContentForVibe", () => {
       expect(output).toBe("Use bash for file search")
     })
 
-    test("replaces Grep in Claude Code with grep", () => {
+    test("keeps Grep references tool-neutral because Vibe has no grep tool", () => {
       const input = "Use Grep in Claude Code for content search"
       const output = transformContentForVibe(input)
-      expect(output).toBe("Use grep for content search")
+      expect(output).toBe("Use the available search tools for content search")
     })
   })
 
@@ -264,7 +264,7 @@ Check \`.claude/launch.json\` for configuration.
       expect(output).not.toContain("`Agent")
       expect(output).not.toContain("isolation")
       expect(output).toContain(".claude/launch.json")
-      expect(output).toContain("`task` tool with the explore subagent")
+      expect(output).toContain("`agents.spawn` and `self.wait` with the explore agent")
     })
   })
 
@@ -304,7 +304,7 @@ Check \`.claude/launch.json\` for configuration.
       // NotAgent tool should NOT be transformed
       expect(output).toContain("NotAgent tool")
       // Agent tool SHOULD be transformed
-      expect(output).toContain("task tool")
+      expect(output).toContain("`agents.spawn` and `self.wait`")
     })
 
     test("handles edge cases with special characters", () => {
@@ -341,7 +341,7 @@ Check \`.claude/launch.json\` for configuration.
       ].join("\n")
       const output = transformContentForVibe(input)
 
-      expect(output).toContain("`task` tool")
+      expect(output).toContain("`agents.spawn` and `self.wait`")
       expect(output).toContain('const opts = { isolation: "worktree" };')
       expect(output).toContain("foo(a,);")
       expect(output).toContain("const y = 1 and\n  2;")

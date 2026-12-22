@@ -762,7 +762,7 @@ export async function syncReleaseMetadata(options: SyncOptions = {}): Promise<Me
 
   // Vibe manifest (Agent Plugins 1.0). Vibe installs the repo natively from
   // `.vibe-plugin/plugin.json` with skills discovered under the plugin's
-  // `skills/` directory (a symlink to the root `skills/` tree). The $schema
+  // generated, self-contained `skills/` copy of the root `skills/` tree. The $schema
   // field is required and pinned; version sync is detect-only — release-please
   // owns the write via extra-files, same as Codex/Kimi/Grok/Devin.
   let vibe: VibePluginManifest | undefined

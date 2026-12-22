@@ -10,9 +10,8 @@ todos/
 __pycache__/
 *.pyc
 
-# Vibe plugin skills are hardlinked from the root skills/ tree by
-# scripts/setup-vibe-plugin.ts. Hardlinks cannot be tracked by git (they
-# materialize as duplicate files), so the directory is generated at setup time.
+# Vibe plugin skills are copied from the root skills/ tree by
+# scripts/setup-vibe-plugin.ts. The generated duplicate files stay untracked.
 .vibe-plugin/skills/
 
 .compound-engineering/*.local.yaml

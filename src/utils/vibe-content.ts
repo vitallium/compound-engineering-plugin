@@ -5,7 +5,7 @@
  * 1. Task-tracking calls: Task(Create|Update|List|Get|Stop|Output) -> neutral guidance
  * 2. Claude paths: .claude/ paths are preserved (no verified Vibe equivalent)
  * 3. Tool names: AskUserQuestion -> ask_user_question
- * 4. Agent tool references: Agent tool -> task tool
+ * 4. Agent tool references: Agent tool -> agents.spawn and self.wait
  * 5. Worktree isolation references
  * 6. Skill invocation patterns
  *
@@ -14,13 +14,13 @@
  * trailing comma) can change their meaning.
  */
 
-type BodySegment = { text: string; isFence: boolean }
+export type BodySegment = { text: string; isFence: boolean }
 
 /**
  * Split a markdown body into prose and fenced-code-block segments.
  * An unclosed fence extends to the end of the body (CommonMark behavior).
  */
-function splitFencedBlocks(body: string): BodySegment[] {
+export function splitFencedBlocks(body: string): BodySegment[] {
   const lines = body.split("\n")
   const segments: BodySegment[] = []
   let prose: string[] = []
@@ -73,7 +73,7 @@ function transformProse(prose: string): string {
   // ========================================================================
   // Phase 1: Task tracking primitives (TaskCreate, TaskUpdate, TaskList, etc.)
   // ========================================================================
-  // Vibe documents `task` for subagent delegation, not task-list management.
+  // Vibe's delegation routes do not manage task lists.
   // Keep task tracking tool-neutral rather than inventing a Vibe tool name.
   result = result.replace(
     /the platform's task tracking tool \(`TaskCreate\/`TaskUpdate\/`TaskList` in Claude Code[^)]*\)/g,
@@ -123,32 +123,27 @@ function transformProse(prose: string): string {
   // AskUserQuestion -> ask_user_question
   result = result.replace(/AskUserQuestion/g, 'ask_user_question')
 
-  // ToolSearch -> grep (Vibe uses grep for search)
-  result = result.replace(/ToolSearch/g, 'grep')
+  // ToolSearch -> tool-neutral guidance; Vibe has no grep tool.
+  result = result.replace(/`?ToolSearch`?/g, 'tool search')
 
   // ========================================================================
   // Phase 4: Agent/subagent tool references
   // ========================================================================
-  // Pattern: Agent tool with isolation (must be BEFORE Agent tool replacement)
+  // Spawn returns immediately, so converted delegation names both routes.
   result = result.replace(
     /`Agent` tool with `isolation: "worktree"` for isolation/g,
-    '`task` tool with the explore subagent',
+    '`agents.spawn` and `self.wait` with the explore agent',
   )
 
-  // Pattern: Claude Code (`Agent` tool) -> Vibe (task tool)
-  // Must be done FIRST before general "Agent tool" replacement
   result = result.replace(
     /Claude Code \(`Agent` tool[^)]*\)/g,
-    'Vibe (`task` tool)',
+    'Vibe (`agents.spawn` and `self.wait`)',
   )
 
-  // Backticked `Agent` in context of tool -> `task`
-  result = result.replace(/`Agent` tool/g, '`task` tool')
+  result = result.replace(/`Agent` tool/g, '`agents.spawn` and `self.wait`')
 
-  // "Agent tool" -> "task tool" (Vibe's subagent primitive)
-  // But only when referring to the tool, not generic "agent"
-  // Added \b word boundaries to avoid matching partial words
-  result = result.replace(/\bAgent tool\b/g, 'task tool')
+  // Only replace the tool reference, not generic "agent" prose.
+  result = result.replace(/\bAgent tool\b/g, '`agents.spawn` and `self.wait`')
 
   // Pattern: isolation: "worktree" -> remove (not applicable to Vibe)
   result = result.replace(/`isolation: "worktree"`/g, '')
@@ -258,13 +253,11 @@ function transformProse(prose: string): string {
   // ========================================================================
   // Phase 9: Platform-specific tool references
   // ========================================================================
-  // Glob (Claude Code) -> bash or grep
-  // Added \b word boundaries to avoid partial matches
+  // Glob (Claude Code) -> bash
   result = result.replace(/\bGlob in Claude Code\b/g, 'bash')
 
-  // Grep in Claude Code -> grep
-  // Added \b word boundaries to avoid partial matches
-  result = result.replace(/\bGrep in Claude Code\b/g, 'grep')
+  // The unified harness has no standalone grep tool; keep search tool-neutral.
+  result = result.replace(/\bGrep in Claude Code\b/g, 'the available search tools')
 
   // ========================================================================
   // Phase 10: Cleanup

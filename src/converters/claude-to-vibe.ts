@@ -20,37 +20,6 @@ import type {
 import type { VibeAgent, VibeAgentConfig, VibeBundle, VibeMcpServer, VibeSkill, VibeSkillDir } from "../types/vibe"
 
 // ============================================================================
-// Model Mapping
-// Maps known Claude model identifiers to Vibe CLI model identifiers
-// ============================================================================
-
-const CLAUDE_TO_VIBE_MODEL: Record<string, string> = {
-  // Claude 3.5 models
-  "claude-3-5-sonnet-20250620": "mistral-large-latest",
-  "claude-3-5-sonnet": "mistral-large-latest",
-  // Claude 3 models
-  "claude-3-opus-20240229": "mistral-large-latest",
-  "claude-3-opus": "mistral-large-latest",
-  "claude-3-sonnet-20240229": "mistral-medium-latest",
-  "claude-3-sonnet": "mistral-medium-latest",
-  "claude-3-haiku-20240307": "mistral-small-latest",
-  "claude-3-haiku": "mistral-small-latest",
-  // Claude 2 models
-  "claude-2:1": "mistral-medium-latest",
-  "claude-2": "mistral-medium-latest",
-  // Claude Instant
-  "claude-instant-1.2": "mistral-small-latest",
-  // Legacy names
-  "sonnet": "mistral-medium-latest",
-  "haiku": "mistral-small-latest",
-  "opus": "mistral-large-latest",
-}
-
-function mapClaudeModelToVibe(model: string): string | undefined {
-  return CLAUDE_TO_VIBE_MODEL[model.toLowerCase()]
-}
-
-// ============================================================================
 // Conversion Options
 // ============================================================================
 
@@ -62,13 +31,15 @@ export type ClaudeToVibeOptions = {
   agentType?: "agent" | "subagent"
 
   /**
-   * Default model for agents
+   * Explicit model alias for agents. The caller must ensure this alias exists
+   * in the user's Vibe configuration.
    * Default: undefined (uses Vibe CLI default)
    */
   defaultModel?: string
 
   /**
-   * Default safety level for agents
+   * Default safety level for subagents. Primary agents use the approval policy
+   * selected separately in Vibe, so this setting is omitted for them.
    * Default: "safe"
    */
   defaultSafety?: "safe" | "neutral" | "destructive" | "yolo"
@@ -91,76 +62,92 @@ const DEFAULT_OPTIONS: ResolvedVibeOptions = {
 // Maps CE/Claude tool names to Vibe CLI tool names
 // ============================================================================
 
-const TOOL_MAP: Record<string, string> = {
-  // File operations
+const TOOL_MAP: Record<string, string | readonly string[]> = {
+  // File operations. Vibe's edit tool is named "edit", not search_replace.
   Read: "read_file",
   Write: "write_file",
-  Edit: "search_replace",
-  Glob: "bash",
-  List: "list",
-
-  // Search
-  Grep: "grep",
+  Edit: "edit",
 
   // Shell
   Bash: "bash",
 
   // Web
   WebFetch: "web_fetch",
+  WebSearch: "web_search",
+  "claude:web_search": "web_search",
 
   // Code-specific (Claude Code)
-  "codex:edit": "search_replace",
+  "codex:edit": "edit",
 
   // Patching
-  Patch: "patch",
+  Patch: "edit",
+  search_replace: "edit",
+  patch: "edit",
 
-  // Delegation and user input
-  Agent: "task",
-  Task: "task",
+  // Spawn returns immediately, so delegation also needs the wait route.
+  Agent: ["agents.spawn", "self.wait"],
+  Task: ["agents.spawn", "self.wait"],
   AskUserQuestion: "ask_user_question",
   ask_user_question: "ask_user_question",
 }
 
 // Tools that are not available in Vibe CLI
 const DISABLED_TOOLS = new Set([
-  "claude:web_search",
   "claude:list_resources",
   "claude:read_resource",
 ])
 
+// The unified harness retires the legacy "grep" and "task" filter names.
+// Grep has no read-only shell equivalent, so it is omitted rather than
+// broadened to Bash. Delegation uses the explicit routes mapped above.
+const VIBE_TOOLS = new Set([
+  "agents.spawn", "ask_user_question", "bash", "edit", "read_file", "self.wait",
+  "skill", "todo", "web_fetch", "web_search", "write_file",
+])
+
 /**
- * Convert CE tool names to Vibe CLI tool names
+ * Convert a CE tool name to the Vibe routes needed to preserve its capability.
  */
-function convertToolName(ceTool: string): string | null {
+function convertToolNames(ceTool: string): string[] {
   if (DISABLED_TOOLS.has(ceTool)) {
-    return null
+    return []
   }
 
   const mapped = TOOL_MAP[ceTool]
-  if (mapped) return mapped
+  if (mapped) return typeof mapped === "string" ? [mapped] : [...mapped]
 
-  // Vibe CLI native tools
-  const vibeTools = new Set([
-    "read_file", "write_file", "search_replace", "grep", "bash",
-    "web_fetch", "ask_user_question", "task"
-  ])
-
-  if (vibeTools.has(ceTool.toLowerCase())) {
-    return ceTool.toLowerCase()
-  }
-
-  return null
+  const nativeName = ceTool.toLowerCase()
+  return VIBE_TOOLS.has(nativeName) ? [nativeName] : []
 }
 
 /**
- * Parse CE allowed-tools format and convert to Vibe CLI format
- * CE format: "Bash(bash *worktree-manager.sh)" or ["Read", "Grep"]
- * Vibe format: array of tool names
+ * Parse CE allowed-tools format and convert to Vibe CLI format.
+ * Equivalent trailing-prefix Bash scopes become allowlists only for subagents,
+ * whose agent files Vibe allows to carry them. Skill frontmatter and primary
+ * agent files cannot enforce those scopes, so they remain fail-closed there.
  */
 type ConvertedToolRestriction = {
   explicit: boolean
   tools: string[]
+  scoped: Record<string, string[]>
+  allowAll: string[]
   unsupported: string[]
+}
+
+/**
+ * Vibe Bash allowlists are command prefixes. Preserve only Claude trailing-
+ * prefix wildcards with equivalent semantics; exact-only, embedded-wildcard,
+ * and empty-prefix rules cannot be represented without broadening the rule.
+ */
+function convertScopedBashPattern(scope: string): { pattern?: string; all: boolean } | null {
+  const trimmed = scope.trim()
+  if (trimmed === "*") return { all: true }
+
+  const prefix = trimmed.endsWith(" *") || trimmed.endsWith(":*")
+    ? trimmed.slice(0, -2).trimEnd()
+    : null
+  if (!prefix || prefix.includes("*")) return null
+  return { pattern: prefix, all: false }
 }
 
 function splitToolDeclarations(value: string): string[] {
@@ -183,33 +170,58 @@ function splitToolDeclarations(value: string): string[] {
 
 function convertAllowedTools(
   ceAllowedTools: string | string[] | undefined,
+  preserveScopedBash = false,
 ): ConvertedToolRestriction {
   if (ceAllowedTools === undefined) {
-    return { explicit: false, tools: [], unsupported: [] }
+    return { explicit: false, tools: [], scoped: {}, allowAll: [], unsupported: [] }
   }
 
   const declarations = Array.isArray(ceAllowedTools)
     ? ceAllowedTools.flatMap(splitToolDeclarations)
     : splitToolDeclarations(ceAllowedTools)
   const tools: string[] = []
+  const scoped: Record<string, string[]> = {}
+  const allowAll: string[] = []
   const unsupported: string[] = []
 
   for (const declaration of declarations) {
-    // Vibe can only represent whole-tool permissions. Mapping Bash(git *) to
-    // bash would broaden the source permission, so retain exact names only.
-    if (declaration.includes("(")) {
-      unsupported.push(declaration)
+    const scopedMatch = /^([^()]+)\(([\s\S]*)\)$/.exec(declaration)
+    if (scopedMatch || declaration.includes("(")) {
+      const toolName = scopedMatch?.[1].trim()
+      const scope = scopedMatch?.[2].trim()
+      const converted = toolName ? convertToolNames(toolName) : []
+      const scopedPattern = preserveScopedBash && converted.length === 1 && converted[0] === "bash" && scope
+        ? convertScopedBashPattern(scope)
+        : null
+      if (converted.length > 0 && scopedPattern) {
+        tools.push(...converted)
+        if (scopedPattern.all) {
+          allowAll.push(...converted)
+        } else if (scopedPattern.pattern) {
+          scoped.bash = [...(scoped.bash ?? []), scopedPattern.pattern]
+        }
+      } else {
+        unsupported.push(declaration)
+      }
       continue
     }
-    const converted = convertToolName(declaration)
-    if (converted) {
-      tools.push(converted)
+    const converted = convertToolNames(declaration)
+    if (converted.length > 0) {
+      tools.push(...converted)
     } else {
       unsupported.push(declaration)
     }
   }
 
-  return { explicit: true, tools: [...new Set(tools)].sort(), unsupported }
+  return {
+    explicit: true,
+    tools: [...new Set(tools)].sort(),
+    scoped: Object.fromEntries(
+      Object.entries(scoped).map(([tool, patterns]) => [tool, [...new Set(patterns)]]),
+    ),
+    allowAll: [...new Set(allowAll)],
+    unsupported,
+  }
 }
 
 function warnForToolRestriction(
@@ -219,7 +231,7 @@ function warnForToolRestriction(
   if (!restriction.explicit) return false
   if (restriction.tools.length === 0) {
     const detail = restriction.unsupported.length > 0
-      ? `no exact Vibe tool mapping exists for: ${restriction.unsupported.join(", ")}`
+      ? `no supported Vibe tool mapping exists for: ${restriction.unsupported.join(", ")}`
       : "the source allow-list is empty"
     console.warn(
       `Warning: skipping Vibe ${artifact}; ${detail}.`,
@@ -228,13 +240,9 @@ function warnForToolRestriction(
   }
   if (restriction.unsupported.length === 0) return false
   console.warn(
-    `Warning: Vibe ${artifact} omits unsupported scoped or unknown tool restrictions: ${restriction.unsupported.join(", ")}.`,
+    `Warning: Vibe ${artifact} omits unsupported or unrepresentable tool restrictions: ${restriction.unsupported.join(", ")}.`,
   )
   return false
-}
-
-function isClaudeModelIdentifier(model: string): boolean {
-  return /^(anthropic\/)?claude-/i.test(model) || /^(haiku|sonnet|opus)$/i.test(model)
 }
 
 // ============================================================================
@@ -272,15 +280,15 @@ export function normalizeName(name: string): string {
 }
 
 /**
- * Sanitize description for Vibe CLI (max 1024 chars)
+ * Vibe requires a non-empty description of at most 1024 characters.
  */
-function sanitizeDescription(description: string | undefined): string | undefined {
-  if (!description) return undefined
+function requireDescription(description: string | undefined, name: string): string {
+  const value = description?.trim() || name
   const maxLength = 1024
-  if (description.length > maxLength) {
-    return description.slice(0, maxLength - 3) + "..."
+  if (value.length > maxLength) {
+    return value.slice(0, maxLength - 3) + "..."
   }
-  return description
+  return value
 }
 
 // ============================================================================
@@ -322,20 +330,18 @@ function convertCommandToSkill(
 
   const frontmatter: Record<string, unknown> = {
     name,
-    description: sanitizeDescription(command.description || data.description as string),
-    "user-invocable": command.disableModelInvocation === true ? false : true,
+    description: requireDescription(command.description || data.description as string | undefined, name),
+    "user-invocable": command.userInvocable === false || data["user-invocable"] === false ? false : true,
+  }
+  if (command.disableModelInvocation === true || data["disable-model-invocation"] === true) {
+    frontmatter["disable-model-invocation"] = true
   }
 
-  // Map model field if present
+  // Vibe skill metadata has no model field. Model selection belongs to the
+  // user's Vibe configuration, not converted skill frontmatter.
   const model = command.model || (data.model as string | undefined)
   if (model && model !== "inherit" && model !== "default") {
-    const vibeModel = mapClaudeModelToVibe(model)
-    if (vibeModel) {
-      frontmatter["model"] = vibeModel
-    } else if (!isClaudeModelIdentifier(model)) {
-      // Non-Claude model identifier, pass through as-is
-      frontmatter["model"] = model
-    }
+    console.warn(`Warning: omitting source model "${model}" from Vibe skill "${name}"; Vibe skills do not support model pins.`)
   }
 
   const allowedTools = convertAllowedTools(
@@ -382,34 +388,49 @@ function convertAgentToVibeAgent(
   const config: VibeAgentConfig = {
     agent_type: options.agentType,
     display_name: agent.name,
-    description: sanitizeDescription(agent.description || data.description as string),
-    safety: options.defaultSafety,
+    description: requireDescription(agent.description || data.description as string | undefined, name),
+  }
+  if (options.agentType === "subagent") {
+    config.safety = options.defaultSafety
+  } else if (options.defaultSafety !== "safe") {
+    console.warn(`Warning: Vibe primary agent "${name}" uses the separately selected approval policy; omitting defaultSafety "${options.defaultSafety}".`)
   }
 
-  // Map model field if present
+  // Model aliases are user-configured in Vibe. Source identifiers cannot be
+  // resolved reliably during conversion, so only an explicit defaultModel is
+  // emitted; skill frontmatter has no supported model field at all.
   const model = agent.model || (data.model as string | undefined)
   if (model && model !== "inherit" && model !== "default") {
-    const vibeModel = mapClaudeModelToVibe(model)
-    if (vibeModel) {
-      config.active_model = vibeModel
-    } else if (isClaudeModelIdentifier(model)) {
-      console.warn(`Warning: omitting Claude model "${model}" from Vibe agent "${name}"; configure a Vibe model explicitly.`)
-      if (options.defaultModel) config.active_model = options.defaultModel
-    } else {
-      // Non-Claude model identifier, pass through as-is
-      config.active_model = model
-    }
-  } else if (options.defaultModel) {
+    console.warn(`Warning: omitting source model "${model}" from Vibe agent "${name}"; configure a Vibe model explicitly.`)
+  }
+  if (options.defaultModel) {
     config.active_model = options.defaultModel
   }
 
   const ceTools = agent.capabilities ?? data.capabilities as string[] | string | undefined
-  const allowedTools = convertAllowedTools(ceTools)
+  const allowedTools = convertAllowedTools(ceTools, options.agentType === "subagent")
   if (warnForToolRestriction(`agent "${name}"`, allowedTools)) {
     return null
   }
   if (allowedTools.tools.length > 0) {
     config.enabled_tools = allowedTools.tools
+  }
+  const toolsWithScopedPermissions = new Set([
+    ...Object.keys(allowedTools.scoped),
+    ...allowedTools.allowAll,
+  ])
+  if (toolsWithScopedPermissions.size > 0) {
+    config.tools = Object.fromEntries(
+      [...toolsWithScopedPermissions].map((tool) => {
+        const permission: "always" | "ask" = allowedTools.allowAll.includes(tool) ? "always" : "ask"
+        return [
+          tool,
+          permission === "always"
+            ? { permission }
+            : { permission, allowlist: allowedTools.scoped[tool] ?? [] },
+        ]
+      }),
+    )
   }
 
   config.system_prompt_id = name
@@ -534,30 +555,32 @@ export function convertClaudeToVibe(
 export function transformSkillContentForVibe(
   content: string,
   sourcePath?: string,
+  normalizedName?: string,
 ): string {
   const { data, body } = parseFrontmatter(content, sourcePath)
 
   // Transform the body content from Claude-specific to Vibe-compatible
   const transformedBody = transformContentForVibe(body)
+  const name = normalizedName ?? normalizeName(String(data.name ?? "skill"))
 
   const newFrontmatter: Record<string, unknown> = {
-    name: data.name,
-    description: data.description,
+    name,
+    description: requireDescription(data.description as string | undefined, name),
+    "user-invocable": data["user-invocable"] === false ? false : true,
+  }
+  if (data["disable-model-invocation"] === true) {
+    newFrontmatter["disable-model-invocation"] = true
   }
 
-  if (data["argument-hint"]) {
-    newFrontmatter["argument-hint"] = data["argument-hint"]
+  for (const field of ["argument-hint", "license", "compatibility", "metadata"] as const) {
+    if (data[field] !== undefined) {
+      newFrontmatter[field] = data[field]
+    }
   }
 
-  // Handle model field mapping
   const model = data.model as string | undefined
   if (model && model !== "inherit" && model !== "default") {
-    const vibeModel = mapClaudeModelToVibe(model)
-    if (vibeModel) {
-      newFrontmatter["model"] = vibeModel
-    } else if (!isClaudeModelIdentifier(model)) {
-      newFrontmatter["model"] = model
-    }
+    console.warn(`Warning: omitting source model "${model}" from Vibe skill "${name}"; Vibe skills do not support model pins.`)
   }
 
   const allowedTools = convertAllowedTools(
@@ -567,8 +590,6 @@ export function transformSkillContentForVibe(
   if (allowedTools.tools.length > 0) {
     newFrontmatter["allowed-tools"] = allowedTools.tools
   }
-
-  newFrontmatter["user-invocable"] = data["disable-model-invocation"] === true ? false : (data["user-invocable"] === false ? false : true)
 
   return formatFrontmatter(newFrontmatter, transformedBody)
 }

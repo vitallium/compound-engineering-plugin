@@ -99,13 +99,41 @@ function kiroAgentConfigContent(name: string, description: string): string {
   })
 }
 
-function envWithoutOpenCodeConfig(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const env = { ...process.env, ...overrides }
+function isolatedCliEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  // Keep the child hermetic without discarding platform variables it needs.
+  // Explicit overrides are applied last so a test can deliberately select a
+  // temporary CODEX_HOME/VIBE_HOME.
+  const scrubbed = /^(?:ACPX|AGY|ANTHROPIC|CLAUDE|CODEX|CURSOR|GEMINI|GROK|LOG|MISTRAL|OPENCODE|PI|VIBE|ZED)_|^(?:ALL|HTTP|HTTPS|NO)_PROXY$|^SESSION_|^VIBE$/i
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !scrubbed.test(key)),
+  )
   delete env.OPENCODE_CONFIG_DIR
-  return env
+  return { ...env, ...overrides }
 }
 
 describe("CLI", () => {
+  test("child environments scrub ambient harness and proxy variables", () => {
+    const keys = ["CODEX_HOME", "VIBE_HOME", "CLAUDE_CONFIG_DIR", "HTTP_PROXY"] as const
+    const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+    try {
+      process.env.CODEX_HOME = "/ambient/codex"
+      process.env.VIBE_HOME = "/ambient/vibe"
+      process.env.CLAUDE_CONFIG_DIR = "/ambient/claude"
+      process.env.HTTP_PROXY = "http://ambient-proxy"
+
+      const env = isolatedCliEnv({ VIBE_HOME: "/temporary/vibe" })
+      expect(env.CODEX_HOME).toBeUndefined()
+      expect(env.CLAUDE_CONFIG_DIR).toBeUndefined()
+      expect(env.HTTP_PROXY).toBeUndefined()
+      expect(env.VIBE_HOME).toBe("/temporary/vibe")
+    } finally {
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
+  })
+
   test.each([
     "C:\\Users\\alice\\ce-plugin",
     "C:/Users/alice/ce-plugin",
@@ -182,7 +210,7 @@ describe("CLI", () => {
       cwd: tempRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: envWithoutOpenCodeConfig({ HOME: tempRoot }),
+      env: isolatedCliEnv({ HOME: tempRoot }),
     })
 
     const exitCode = await proc.exited
@@ -1113,7 +1141,7 @@ describe("CLI", () => {
       cwd: workspaceRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: envWithoutOpenCodeConfig({
+      env: isolatedCliEnv({
         HOME: tempRoot,
         COMPOUND_PLUGIN_GITHUB_SOURCE: repoRoot,
       }),
@@ -1368,7 +1396,7 @@ describe("CLI", () => {
         cwd: workspaceRoot,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, HOME: tempRoot, VIBE_HOME: vibeHome },
+        env: isolatedCliEnv({ HOME: tempRoot, VIBE_HOME: vibeHome }),
       })
       const exitCode = await proc.exited
       return { exitCode, stderr: await new Response(proc.stderr).text() }
@@ -1415,7 +1443,7 @@ describe("CLI", () => {
       cwd: workspaceRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: envWithoutOpenCodeConfig({ HOME: tempRoot }),
+      env: isolatedCliEnv({ HOME: tempRoot }),
     })
     expect(await extraProc.exited).toBe(0)
     expect(await exists(path.join(extraOutput, ".vibe", "config.toml"))).toBe(true)
@@ -1436,7 +1464,7 @@ describe("CLI", () => {
       cwd: workspaceRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: envWithoutOpenCodeConfig({ HOME: tempRoot }),
+      env: isolatedCliEnv({ HOME: tempRoot }),
     })
     expect(await allProc.exited).toBe(0)
     expect(await exists(path.join(allOutput, ".vibe", "config.toml"))).toBe(true)
@@ -1614,7 +1642,7 @@ describe("CLI", () => {
       cwd: workspaceRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, HOME: tempRoot },
+      env: isolatedCliEnv({ HOME: tempRoot }),
     })
 
     const exitCode = await proc.exited
@@ -1629,7 +1657,7 @@ describe("CLI", () => {
     expect(await exists(path.join(vibeHome, "config.toml"))).toBe(true)
   })
 
-  test("convert --to vibe maps --agentMode, --default-safety, and --default-model to agent config", async () => {
+  test("convert --to vibe maps agent mode and model without ignored primary safety", async () => {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cli-vibe-agent-opts-"))
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cli-vibe-agent-opts-ws-"))
     const projectRoot = path.join(import.meta.dir, "..")
@@ -1650,7 +1678,7 @@ describe("CLI", () => {
         cwd: workspaceRoot,
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, HOME: tempRoot },
+        env: isolatedCliEnv({ HOME: tempRoot }),
       })
       const exitCode = await proc.exited
       if (exitCode !== 0) {
@@ -1666,11 +1694,12 @@ describe("CLI", () => {
     expect(defaultToml).toContain('safety = "safe"')
 
     const primaryHome = path.join(tempRoot, "vibe-primary")
-    await convertVibe(primaryHome, ["--agentMode", "primary", "--default-safety", "yolo", "--default-model", "mistral-large-latest"])
+    await convertVibe(primaryHome, ["--agentMode", "primary", "--default-safety", "yolo", "--default-model", "configured-model"])
     const primaryToml = await fs.readFile(path.join(primaryHome, "agents", "security-sentinel.toml"), "utf8")
     expect(primaryToml).toContain('agent_type = "agent"')
-    expect(primaryToml).toContain('safety = "yolo"')
-    expect(primaryToml).toContain('active_model = "mistral-large-latest"')
+    expect(primaryToml).not.toContain("safety =")
+    expect(primaryToml).not.toContain("approval_policy =")
+    expect(primaryToml).toContain('active_model = "configured-model"')
   })
 
   test("convert rejects an unknown --default-safety level", async () => {
@@ -1694,7 +1723,7 @@ describe("CLI", () => {
       cwd: workspaceRoot,
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, HOME: tempRoot },
+      env: isolatedCliEnv({ HOME: tempRoot }),
     })
 
     expect(await proc.exited).not.toBe(0)
@@ -2215,7 +2244,7 @@ describe("CLI", () => {
       cwd: tempCwd,
       stdout: "pipe",
       stderr: "pipe",
-      env: envWithoutOpenCodeConfig({
+      env: isolatedCliEnv({
         HOME: tempHome,
         CODEX_HOME: path.join(tempHome, ".codex"),
       }),

@@ -17,7 +17,7 @@
 
 Compound Engineering is a plugin of 39 skills for AI coding agents. It structures the work around a loop — brainstorm, plan, build, review, then **capture what you learned** — so the knowledge from each change is written down where the next change can read it.
 
-It runs on 14 agent hosts, including Claude Code, Cursor, and Codex.
+It runs on 15 agent hosts, including Claude Code, Cursor, Codex, and Vibe.
 
 Maintained by [Kieran Klaassen](https://github.com/kieranklaassen) and [Trevin Chow](https://github.com/tmchow), with contributions from the open-source community.
 
@@ -430,7 +430,7 @@ bun run vibe:setup -- --no-link         # only regenerate .vibe-plugin/skills/, 
 
 In a running Vibe session run `/reload-plugins` (or start a new session — plugins pin at session start), then check `/plugins`: `compound-engineering` should appear with Scope `user` and all skills under Components. Invoke a skill as `/compound-engineering:<skill-name>`, e.g. `/compound-engineering:ce-plan`.
 
-The `.vibe-plugin/` directory contains the Agent Plugins 1.0 `plugin.json` and a `skills/` tree hardlinked from the repo's shared `skills/` directory. Vibe requires all paths to resolve inside the plugin root, so a symlink to `../skills` is rejected — the setup script uses hardlinks instead (falling back to a copy on filesystems that don't support them), then symlinks the whole `.vibe-plugin/` directory into Vibe's plugins folder. The skills directory is gitignored; re-run `bun run vibe:setup` after cloning or pulling skill changes. Existing entries at the link path are never overwritten.
+The `.vibe-plugin/` directory contains the Agent Plugins 1.0 `plugin.json` and a self-contained `skills/` copy of the repo's shared `skills/` directory. Vibe requires all paths to resolve inside the plugin root, so a symlink to `../skills` is rejected. The setup script stages and validates the copy before replacing its own previous output, qualifies cross-skill invocations with the `compound-engineering:` namespace, and then symlinks the whole `.vibe-plugin/` directory into Vibe's plugins folder. It never recursively removes an unrecognized skills tree. The skills directory is gitignored; re-run `bun run vibe:setup` after cloning or pulling skill changes. Existing entries at the link path are never overwritten.
 
 Do not copy the entire repository into Vibe's plugins directory — the repo root carries manifests for several agent formats, so Vibe would detect the wrong one; link `.vibe-plugin/` instead.
 
@@ -447,6 +447,8 @@ Alternatively, the Bun/TypeScript installer converts the Compound Engineering pl
 ```bash
 bunx @every-env/compound-plugin install compound-engineering --to vibe
 ```
+
+Contributors can verify both installation paths in isolation with `bun run vibe:verify-e2e`. Add `-- --live` to run real headless Vibe probes with strict turn, token, price, and time limits; live probes can bill the configured product. Evidence and exact commands are documented in [the Vibe target spec](docs/specs/vibe.md#testing).
 
 ---
 

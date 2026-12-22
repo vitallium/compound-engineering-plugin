@@ -115,15 +115,17 @@ describe("loadClaudePlugin", () => {
     expect(plugin.mcpServers?.context7?.url).toBe("https://mcp.context7.com/mcp")
   })
 
-  test("parses disable-model-invocation from commands", async () => {
+  test("parses independent invocation flags from commands", async () => {
     const plugin = await loadClaudePlugin(fixtureRoot)
 
     const disabledCommand = plugin.commands.find((command) => command.name === "deploy-docs")
     expect(disabledCommand).toBeDefined()
     expect(disabledCommand?.disableModelInvocation).toBe(true)
+    expect(disabledCommand?.userInvocable).toBe(false)
 
     const normalCommand = plugin.commands.find((command) => command.name === "workflows:review")
     expect(normalCommand?.disableModelInvocation).toBeUndefined()
+    expect(normalCommand?.userInvocable).toBeUndefined()
   })
 
   test("parses ce_platforms from skills", async () => {

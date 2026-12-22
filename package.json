@@ -18,6 +18,7 @@
   "scripts": {
     "codex:dev": "bun run scripts/codex-dev.ts",
     "vibe:setup": "bun run scripts/setup-vibe-plugin.ts",
+    "vibe:verify-e2e": "bun run scripts/verify-vibe-e2e.ts",
     "dev": "bun run src/index.ts",
     "convert": "bun run src/index.ts convert",
     "cleanup": "bun run src/index.ts cleanup",
