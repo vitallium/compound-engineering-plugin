@@ -126,7 +126,7 @@ function convertToolNames(ceTool: string): string[] {
  * whose agent files Vibe allows to carry them. Skill frontmatter and primary
  * agent files cannot enforce those scopes, so they remain fail-closed there.
  */
-type ConvertedToolRestriction = {
+export type ConvertedToolRestriction = {
   explicit: boolean
   tools: string[]
   scoped: Record<string, string[]>
@@ -168,7 +168,7 @@ function splitToolDeclarations(value: string): string[] {
   return declarations.filter(Boolean)
 }
 
-function convertAllowedTools(
+export function convertAllowedTools(
   ceAllowedTools: string | string[] | undefined,
   preserveScopedBash = false,
 ): ConvertedToolRestriction {
@@ -183,6 +183,7 @@ function convertAllowedTools(
   const scoped: Record<string, string[]> = {}
   const allowAll: string[] = []
   const unsupported: string[] = []
+  const wholeTools = new Set<string>()
 
   for (const declaration of declarations) {
     const scopedMatch = /^([^()]+)\(([\s\S]*)\)$/.exec(declaration)
@@ -208,10 +209,13 @@ function convertAllowedTools(
     const converted = convertToolNames(declaration)
     if (converted.length > 0) {
       tools.push(...converted)
+      for (const tool of converted) wholeTools.add(tool)
     } else {
       unsupported.push(declaration)
     }
   }
+
+  for (const tool of wholeTools) delete scoped[tool]
 
   return {
     explicit: true,
@@ -323,30 +327,25 @@ function convertCommandToSkill(
   }
   usedNames.add(name)
 
-  const { data, body } = parseFrontmatter(command.body, command.sourcePath)
-
-  // Transform the body content from Claude-specific to Vibe-compatible
-  const transformedBody = transformContentForVibe(body)
+  const transformedBody = transformContentForVibe(command.body)
 
   const frontmatter: Record<string, unknown> = {
     name,
-    description: requireDescription(command.description || data.description as string | undefined, name),
-    "user-invocable": command.userInvocable === false || data["user-invocable"] === false ? false : true,
+    description: requireDescription(command.description, name),
+    "user-invocable": command.userInvocable === false ? false : true,
   }
-  if (command.disableModelInvocation === true || data["disable-model-invocation"] === true) {
+  if (command.disableModelInvocation === true) {
     frontmatter["disable-model-invocation"] = true
   }
 
   // Vibe skill metadata has no model field. Model selection belongs to the
   // user's Vibe configuration, not converted skill frontmatter.
-  const model = command.model || (data.model as string | undefined)
+  const model = command.model
   if (model && model !== "inherit" && model !== "default") {
     console.warn(`Warning: omitting source model "${model}" from Vibe skill "${name}"; Vibe skills do not support model pins.`)
   }
 
-  const allowedTools = convertAllowedTools(
-    command.allowedTools ?? data["allowed-tools"] as string[] | string | undefined,
-  )
+  const allowedTools = convertAllowedTools(command.allowedTools)
   if (warnForToolRestriction(`skill "${name}"`, allowedTools)) {
     return null
   }
@@ -354,8 +353,8 @@ function convertCommandToSkill(
     frontmatter["allowed-tools"] = allowedTools.tools
   }
 
-  if (command.argumentHint || data["argument-hint"]) {
-    frontmatter["argument-hint"] = command.argumentHint || data["argument-hint"]
+  if (command.argumentHint) {
+    frontmatter["argument-hint"] = command.argumentHint
   }
 
   return {
@@ -380,15 +379,12 @@ function convertAgentToVibeAgent(
   }
   usedNames.add(name)
 
-  const { data, body } = parseFrontmatter(agent.body, agent.sourcePath)
-
-  // Transform the body content from Claude-specific to Vibe-compatible
-  const transformedBody = transformContentForVibe(body)
+  const transformedBody = transformContentForVibe(agent.body)
 
   const config: VibeAgentConfig = {
     agent_type: options.agentType,
     display_name: agent.name,
-    description: requireDescription(agent.description || data.description as string | undefined, name),
+    description: requireDescription(agent.description, name),
   }
   if (options.agentType === "subagent") {
     config.safety = options.defaultSafety
@@ -399,7 +395,7 @@ function convertAgentToVibeAgent(
   // Model aliases are user-configured in Vibe. Source identifiers cannot be
   // resolved reliably during conversion, so only an explicit defaultModel is
   // emitted; skill frontmatter has no supported model field at all.
-  const model = agent.model || (data.model as string | undefined)
+  const model = agent.model
   if (model && model !== "inherit" && model !== "default") {
     console.warn(`Warning: omitting source model "${model}" from Vibe agent "${name}"; configure a Vibe model explicitly.`)
   }
@@ -407,8 +403,7 @@ function convertAgentToVibeAgent(
     config.active_model = options.defaultModel
   }
 
-  const ceTools = agent.capabilities ?? data.capabilities as string[] | string | undefined
-  const allowedTools = convertAllowedTools(ceTools, options.agentType === "subagent")
+  const allowedTools = convertAllowedTools(agent.capabilities, options.agentType === "subagent")
   if (warnForToolRestriction(`agent "${name}"`, allowedTools)) {
     return null
   }

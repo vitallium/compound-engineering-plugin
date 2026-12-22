@@ -1,4 +1,4 @@
-import { load } from "js-yaml"
+import { dump, load } from "js-yaml"
 
 export type FrontmatterResult = {
   data: Record<string, unknown>
@@ -50,6 +50,9 @@ export function formatFrontmatter(data: Record<string, unknown>, body: string): 
 }
 
 function formatYamlLine(key: string, value: unknown): string {
+  if (isObjectValue(value) || (Array.isArray(value) && value.some(isObjectValue))) {
+    return formatYamlCollection(key, value)
+  }
   if (Array.isArray(value)) {
     if (value.length === 0) {
       return `${key}: []`
@@ -58,6 +61,19 @@ function formatYamlLine(key: string, value: unknown): string {
     return [key + ":", ...items].join("\n")
   }
   return `${key}: ${formatYamlValue(value, 2, false)}`
+}
+
+function isObjectValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function formatYamlCollection(key: string, value: unknown): string {
+  const rendered = dump(value, { lineWidth: -1, noRefs: true }).trimEnd()
+  if (rendered === "{}" || rendered === "[]") return `${key}: ${rendered}`
+  return [
+    `${key}:`,
+    ...rendered.split("\n").map((line) => `  ${line}`),
+  ].join("\n")
 }
 
 function formatYamlValue(value: unknown, indent = 2, inArray = false): string {

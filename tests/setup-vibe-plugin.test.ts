@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { promises as fs } from "fs"
 import os from "os"
 import path from "path"
+import { parseFrontmatter } from "../src/utils/frontmatter"
 
 setDefaultTimeout(60_000)
 
@@ -152,6 +153,27 @@ describe("setup-vibe-plugin", () => {
     expect(await lstatOrNull(path.join(home, "plugins", "compound-engineering"))).toBeNull()
   })
 
+  test("copies a top-level symlinked skill directory into the self-contained plugin", async () => {
+    const root = await makeTmpDir("vibe-setup-symlink-skill-")
+    const repo = await makeFakeRepo(root, ["regular"])
+    const home = path.join(root, "home")
+    const external = path.join(root, "external-skill")
+    await fs.mkdir(external, { recursive: true })
+    await fs.writeFile(
+      path.join(external, "SKILL.md"),
+      "---\nname: linked\ndescription: Linked skill\n---\n\nLinked body.\n",
+    )
+    await fs.symlink(external, path.join(repo, "skills", "linked"), "dir")
+
+    const result = runSetup(["--repo-root", repo, "--vibe-home", home, "--no-link"], home)
+
+    expect(result.code).toBe(0)
+    const linkedDest = path.join(repo, ".vibe-plugin", "skills", "linked")
+    expect((await lstatOrNull(linkedDest))?.isDirectory()).toBe(true)
+    expect((await lstatOrNull(linkedDest))?.isSymbolicLink()).toBe(false)
+    expect(await fs.readFile(path.join(linkedDest, "SKILL.md"), "utf8")).toContain("Linked body.")
+  })
+
   test("preserves an unrecognized existing skills tree", async () => {
     const root = await makeTmpDir("vibe-setup-preserve-")
     const repo = await makeFakeRepo(root)
@@ -194,8 +216,8 @@ describe("setup-vibe-plugin", () => {
     }
   })
 
-  test("regenerates without any external cp executable", async () => {
-    const root = await makeTmpDir("vibe-setup-no-cp-")
+  test("preserves an unrecognized tree when no external cp executable is available", async () => {
+    const root = await makeTmpDir("vibe-setup-no-cp-preserve-")
     const repo = await makeFakeRepo(root)
     const home = path.join(root, "home")
     const skillsDest = path.join(repo, ".vibe-plugin", "skills")
@@ -210,15 +232,52 @@ describe("setup-vibe-plugin", () => {
 
     expect(result.code).toBe(1)
     expect(await fs.readFile(path.join(skillsDest, "keep.txt"), "utf8")).toBe("user data\n")
+  })
 
-    await fs.rm(skillsDest, { recursive: true })
-    const withoutCp = runSetup(
+  test("regenerates without any external cp executable", async () => {
+    const root = await makeTmpDir("vibe-setup-no-cp-generate-")
+    const repo = await makeFakeRepo(root)
+    const home = path.join(root, "home")
+    const skillsDest = path.join(repo, ".vibe-plugin", "skills")
+
+    const result = runSetup(
       ["--repo-root", repo, "--vibe-home", home, "--no-link"],
       home,
       { PATH: path.join(root, "empty-bin") },
     )
-    expect(withoutCp.code).toBe(0)
+
+    expect(result.code).toBe(0)
     expect(await fs.readFile(path.join(skillsDest, "alpha", "SKILL.md"), "utf8")).toContain("name: alpha")
+  })
+
+  test.each([
+    {
+      form: "scalar",
+      declaration: "allowed-tools: Bash(gh *), Read, Write",
+      expected: ["read_file", "write_file"],
+      omitted: "Bash(gh *)",
+    },
+    {
+      form: "array",
+      declaration: "allowed-tools:\n  - Read\n  - Bash\n  - AskUserQuestion\n  - Glob",
+      expected: ["ask_user_question", "bash", "read_file"],
+      omitted: "Glob",
+    },
+  ])("converts native $form allowed-tools to supported Vibe names", async ({ declaration, expected, omitted }) => {
+    const root = await makeTmpDir("vibe-setup-tools-")
+    const repo = await makeFakeRepo(root, ["alpha"])
+    const home = path.join(root, "home")
+    await fs.writeFile(
+      path.join(repo, "skills", "alpha", "SKILL.md"),
+      `---\nname: alpha\ndescription: Alpha skill\n${declaration}\n---\n\nAlpha body.\n`,
+    )
+
+    const result = runSetup(["--repo-root", repo, "--vibe-home", home, "--no-link"], home)
+
+    expect(result.code).toBe(0)
+    const installed = await fs.readFile(path.join(repo, ".vibe-plugin", "skills", "alpha", "SKILL.md"), "utf8")
+    expect(parseFrontmatter(installed).data["allowed-tools"]).toEqual(expected)
+    expect(result.stderr + result.stdout).toContain(omitted)
   })
 
   test("qualifies packaged cross-skill invocations without rewriting paths", async () => {

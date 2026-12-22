@@ -4,6 +4,7 @@ import os from "os"
 import path from "path"
 import { loadClaudePlugin } from "../src/parsers/claude"
 import { filterSkillsByPlatform } from "../src/types/claude"
+import { convertClaudeToVibe } from "../src/converters/claude-to-vibe"
 import { materializeClaudePluginFixture } from "./helpers/claude-plugin-fixture"
 
 const compoundPluginRoot = path.join(import.meta.dir, "..")
@@ -257,5 +258,35 @@ Cleanup prompt.
 
     expect(plugin.agents).toHaveLength(1)
     expect(plugin.agents[0]?.name).toBe("cleanup-specialist")
+  })
+
+  test.each(["command", "agent"] as const)("preserves horizontal-rule %s bodies through Vibe conversion", async (kind) => {
+    const root = await makeMinimalPluginRoot()
+    const directory = kind === "command" ? "commands" : "agents"
+    const name = `hr-${kind}`
+    await fs.mkdir(path.join(root, directory), { recursive: true })
+    await fs.writeFile(
+      path.join(root, directory, `${name}.md`),
+      `---\nname: ${name}\ndescription: Horizontal rule ${kind}\n---\n---\nSection one text.\n---\nSection two text.\n`,
+    )
+
+    const plugin = await loadClaudePlugin(root)
+    const bundle = convertClaudeToVibe(plugin)
+    const body = kind === "command"
+      ? bundle.generatedSkills[0]?.content
+      : bundle.agents[0]?.promptContent
+
+    expect(body).toContain("---\nSection one text.\n---\nSection two text.")
+  })
+
+  test("rejects invalid command YAML frontmatter with a descriptive error", async () => {
+    const root = await makeMinimalPluginRoot()
+    await fs.mkdir(path.join(root, "commands"), { recursive: true })
+    await fs.writeFile(
+      path.join(root, "commands", "invalid.md"),
+      "---\nname: [invalid: yaml: syntax\n---\n\nBody here.\n",
+    )
+
+    await expect(loadClaudePlugin(root)).rejects.toThrow("Invalid YAML frontmatter")
   })
 })

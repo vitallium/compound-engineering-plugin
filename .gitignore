@@ -11,8 +11,11 @@ __pycache__/
 *.pyc
 
 # Vibe plugin skills are copied from the root skills/ tree by
-# scripts/setup-vibe-plugin.ts. The generated duplicate files stay untracked.
+# scripts/setup-vibe-plugin.ts. Generated files and project links stay untracked.
 .vibe-plugin/skills/
+.vibe-plugin/.skills-stage-*/
+.vibe-plugin/.skills-backup-*/
+.vibe/plugins/compound-engineering
 
 .compound-engineering/*.local.yaml
 

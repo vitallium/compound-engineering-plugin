@@ -159,6 +159,22 @@ describe("frontmatter", () => {
     }
   })
 
+  test("formatFrontmatter round trips nested mappings and mappings in arrays", () => {
+    const data = {
+      metadata: {
+        owner: "ce",
+        nested: { key: "value", enabled: true },
+        tags: ["one", "two"],
+      },
+      items: [{ name: "first", values: [1, 2] }, { name: "second" }],
+    }
+
+    const parsed = parseFrontmatter(formatFrontmatter(data, "body"))
+
+    expect(parsed.data).toEqual(data)
+    expect(parsed.body.trim()).toBe("body")
+  })
+
 })
 
 /**

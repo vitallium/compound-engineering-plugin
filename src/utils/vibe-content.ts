@@ -9,9 +9,9 @@
  * 5. Worktree isolation references
  * 6. Skill invocation patterns
  *
- * Fenced code blocks (``` or ~~~) are passed through verbatim: the
- * replacements target prose, and rewriting code samples (e.g. collapsing a
- * trailing comma) can change their meaning.
+ * Fenced (``` or ~~~) and indented code blocks are passed through verbatim:
+ * the replacements target prose, and rewriting code samples (e.g. collapsing
+ * a trailing comma) can change their meaning.
  */
 
 export type BodySegment = { text: string; isFence: boolean }
@@ -94,13 +94,13 @@ function transformProse(prose: string): string {
 
   // Plain combined task-tracking primitives.
   result = result.replace(
-    /TaskCreate\/TaskUpdate\/TaskList/g,
+    /\bTaskCreate\/TaskUpdate\/TaskList\b/g,
     'task tracking',
   )
 
   // Individual task-tracking primitives, including backticked forms.
   result = result.replace(
-    /`?Task(Create|Update|List|Get|Stop|Output)`?/g,
+    /`?\bTask(Create|Update|List|Get|Stop|Output)\b`?/g,
     'task tracking',
   )
 
@@ -150,9 +150,9 @@ function transformProse(prose: string): string {
   result = result.replace(/isolation: "worktree"/g, '')
 
   // Clean up double commas from removed isolation
-  result = result.replace(/,\s*,/g, ',')
-  result = result.replace(/,\s*\)/g, ')')
-  result = result.replace(/\s+and\s+/g, ' and ')
+  result = result.replace(/,[ \t]*,/g, ',')
+  result = result.replace(/,[ \t]*\)/g, ')')
+  result = result.replace(/[ \t]+and[ \t]+/g, ' and ')
 
   // ========================================================================
   // Phase 5: Skill invocation patterns
@@ -269,13 +269,45 @@ function transformProse(prose: string): string {
   return result
 }
 
+function splitIndentedCodeBlocks(prose: string): BodySegment[] {
+  const segments: BodySegment[] = []
+  let text: string[] = []
+  let code: string[] = []
+  const flushText = () => {
+    if (text.length > 0) {
+      segments.push({ text: text.join("\n"), isFence: false })
+      text = []
+    }
+  }
+  const flushCode = () => {
+    if (code.length > 0) {
+      segments.push({ text: code.join("\n"), isFence: true })
+      code = []
+    }
+  }
+
+  for (const line of prose.split("\n")) {
+    if (/^(?: {4}|\t)/.test(line) || (code.length > 0 && line.trim() === "")) {
+      flushText()
+      code.push(line)
+    } else {
+      flushCode()
+      text.push(line)
+    }
+  }
+  flushText()
+  flushCode()
+  return segments
+}
+
 /**
  * Transform Claude Code skill/content body to Vibe CLI format.
- * Only transforms the body content, not frontmatter. Fenced code blocks are
- * passed through verbatim.
+ * Only transforms the body content, not frontmatter. Fenced and indented code
+ * blocks are passed through verbatim.
  */
 export function transformContentForVibe(body: string): string {
   return splitFencedBlocks(body)
+    .flatMap((segment) => segment.isFence ? [segment] : splitIndentedCodeBlocks(segment.text))
     .map((segment) => (segment.isFence ? segment.text : transformProse(segment.text)))
     .join("\n")
 }

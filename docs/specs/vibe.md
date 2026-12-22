@@ -18,7 +18,7 @@ bun run src/index.ts install compound-engineering --to vibe
 
 ## Native Plugin Setup
 
-`bun run vibe:setup` creates a self-contained `.vibe-plugin/skills/` copy and links `.vibe-plugin/` into Vibe's plugin directory. Native registration qualifies skills as `compound-engineering:<name>`, so the packager rewrites invocation-shaped cross-skill references while leaving frontmatter names and paths unchanged. Setup stages and validates the copy before replacement, rolls back on a failed swap, and refuses to recursively remove an unrecognized existing tree. It uses Node filesystem operations and does not require an external `cp` executable.
+`bun run vibe:setup` creates a self-contained `.vibe-plugin/skills/` copy and links `.vibe-plugin/` into Vibe's plugin directory. Native registration qualifies skills as `compound-engineering:<name>`, so the packager rewrites invocation-shaped cross-skill references while leaving frontmatter names and paths unchanged. Scalar and array `allowed-tools` declarations are converted to supported Vibe tool names; unsupported or unrepresentable restrictions are omitted with a warning, and setup fails rather than emitting a skill with no safe whole-tool mapping. Top-level symlinked skill directories are dereferenced into the copy, while nested symlinks must resolve inside the staged plugin. Setup stages and validates the copy before replacement, rolls back on a failed swap, and refuses to recursively remove an unrecognized existing tree. It uses Node filesystem operations and does not require an external `cp` executable.
 
 ## Output Structure
 
@@ -69,7 +69,7 @@ Claude Code commands are converted to Vibe skills. Each skill is a single `SKILL
 
 ### Skill Directories
 
-Claude Code skills (directory-based) are copied to the normalized Vibe skills directory. The root `SKILL.md` receives the same normalized `name`, required `description`, independent invocation flags, and tool mapping as generated skills; content transformation is applied to all `.md` files. Source `model` fields are omitted because Vibe skill metadata does not support them.
+Claude Code skills (directory-based) are copied to the normalized Vibe skills directory. The root `SKILL.md` receives the same normalized `name`, required `description`, independent invocation flags, and tool mapping as generated skills; content transformation is applied to all `.md` files. Structured `metadata` values retain their YAML types, including nested mappings; `license` and `compatibility` are preserved. Source `model` fields are omitted because Vibe skill metadata does not support them.
 
 ### Agents
 
@@ -134,7 +134,7 @@ Claude Code tool names are mapped to Vibe CLI tool names:
 - Unknown tools and retired filter names such as `grep` and `task` are never emitted as Vibe tool names; supported legacy edit aliases map to `edit`. `Grep`, `Glob`, and `List` are omitted rather than broadened to whole-shell `bash` access
 - Delegation emits both `agents.spawn` and `self.wait` because spawn returns immediately and the parent must wait for the child result
 - Skill frontmatter cannot enforce scoped permissions. Scoped declarations are omitted with a warning, and a skill is skipped when no whole-tool mapping remains
-- Subagent profiles preserve only equivalent trailing-prefix Bash scopes: `Bash(git *)` and `Bash(git:*)` become allowlist prefix `git`, and `Bash(git status *)` becomes `git status`, with `permission = "ask"` so nonmatching commands still require approval. `Bash(*)` maps to `permission = "always"`. Exact-only, empty-prefix, and embedded-wildcard rules are omitted because Vibe's command-prefix allowlists cannot represent them without broadening or breaking them. Vibe ignores allowlists in primary-agent files, so primary agents retain only representable whole-tool restrictions and are skipped if none remain
+- Subagent profiles preserve only equivalent trailing-prefix Bash scopes: `Bash(git *)` and `Bash(git:*)` become allowlist prefix `git`, and `Bash(git status *)` becomes `git status`, with `permission = "ask"` so nonmatching commands still require approval. `Bash(*)` maps to `permission = "always"`. A whole-tool `Bash` grant dominates narrower scoped Bash declarations instead of being narrowed by them. Exact-only, empty-prefix, and embedded-wildcard rules are omitted because Vibe's command-prefix allowlists cannot represent them without broadening or breaking them. Vibe ignores allowlists in primary-agent files, so primary agents retain only representable whole-tool restrictions and are skipped if none remain
 
 ## Model Selection
 
@@ -147,6 +147,7 @@ Skill and agent content is transformed to replace Claude-specific patterns with 
 ### Task Tracking Tools
 - `TaskCreate` / `TaskUpdate` / `TaskList` → `task tracking`
 - Platform-specific references are normalized to generic guidance
+- Only complete tool-name tokens are replaced; longer identifiers such as `TaskCreated` and `MyTaskList` are unchanged
 
 ### Tool Names
 - `AskUserQuestion` → `ask_user_question`
@@ -174,9 +175,10 @@ Skill and agent content is transformed to replace Claude-specific patterns with 
 - `In Claude Code, run` → `In Vibe CLI, run`
 - `Claude Code only` → `Vibe CLI`
 
-### Paths
+### Paths and Markdown
 - `.claude/` paths are **preserved** (no automatic transformation)
-- Code fences with `.claude/` paths are preserved
+- Fenced and indented code blocks are passed through verbatim
+- Prose cleanup preserves Markdown line breaks and does not rewrite code trailing commas
 
 **Rationale:** Vibe CLI uses `~/.vibe/` while Claude uses `~/.claude/`, but these are user-configurable and the paths in skill content are examples, not hardcoded requirements. Automatic transformation could break valid examples.
 
@@ -243,16 +245,16 @@ The converter maintains an `install-manifest.json` in the plugin directory to tr
 Run the vibe-specific tests:
 
 ```bash
-# All vibe tests
-bun test tests/vibe-converter.test.ts tests/vibe-writer.test.ts tests/vibe-content.test.ts
+# All vibe and native setup tests
+bun test tests/vibe-*.test.ts tests/setup-vibe-plugin.test.ts
 
 # With parallel execution (as in CI)
-bun run test -- tests/vibe-*.test.ts
+bun run test -- tests/vibe-*.test.ts tests/setup-vibe-plugin.test.ts
 ```
 
 ### End-to-end verification
 
-`bun run vibe:verify-e2e` runs the offline harness by default. It copies all real skills plus three synthetic probes into a temporary source tree, runs native setup twice, checks preservation of an unrecognized tree, converts the full inventory and agent fixtures, and verifies names, invocation flags, supported tool routes, model-pin omission, and scoped Bash output. It needs only Bun and writes `report.json`, logs, and generated probe artifacts to a temporary evidence directory.
+`bun run vibe:verify-e2e` runs the offline harness by default. It copies all real skills plus three synthetic probes into a temporary source tree, materializing top-level symlinked skill directories so native setup and conversion verify the same complete inventory. It runs native setup twice, checks preservation of an unrecognized tree, converts the full inventory and agent fixtures, and verifies names, invocation flags, structured metadata, supported tool routes, model-pin omission, and scoped Bash output. It needs only Bun and writes `report.json`, logs, and generated probe artifacts to a temporary evidence directory.
 
 Live verification is opt-in because it makes real model calls and can bill the configured product:
 

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { convertClaudeToVibe, transformSkillContentForVibe } from "../src/converters/claude-to-vibe"
 import type { ClaudePlugin } from "../src/types/claude"
+import { parseFrontmatter } from "../src/utils/frontmatter"
 
 const fixturePlugin: ClaudePlugin = {
   root: "/tmp/plugin",
@@ -170,6 +171,31 @@ Use AskUserQuestion.
     expect(content).toContain("ask_user_question")
   })
 
+  test("preserves structured skill metadata as YAML mappings", () => {
+    const content = transformSkillContentForVibe(`---
+name: metadata-skill
+description: Metadata skill
+metadata:
+  owner: ce
+  nested:
+    key: value
+  tags:
+    - one
+    - two
+---
+
+Body.
+`)
+
+    const parsed = parseFrontmatter(content)
+    expect(parsed.data.metadata).toEqual({
+      owner: "ce",
+      nested: { key: "value" },
+      tags: ["one", "two"],
+    })
+    expect(parsed.body.trim()).toBe("Body.")
+  })
+
   test("duplicate normalized names are skipped deterministically", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
 
@@ -206,8 +232,8 @@ Use AskUserQuestion.
     warn.mockRestore()
   })
 
-  describe("frontmatter parsing", () => {
-    test("uses shared frontmatter parser for complex YAML", () => {
+  describe("parsed command fields", () => {
+    test("serializes complex parsed fields and transforms the body", () => {
       const bundle = convertClaudeToVibe({
         ...fixturePlugin,
         commands: [
@@ -216,49 +242,28 @@ Use AskUserQuestion.
             description: "Command with complex frontmatter",
             argumentHint: "[ARG]",
             allowedTools: ["Read", "Write"],
-            body: `---
-name: complex-command
-description: Command with complex frontmatter
-argument-hint: "[ARG]"
-allowed-tools:
-  - Read
-  - Write
-existing-field: "value with: colon"
-nested:
-  key: value
----
-
-This is the body content.
-`,
+            body: "This is the body content.",
             sourcePath: "/tmp/plugin/commands/complex.md",
           },
         ],
       })
 
       const skill = bundle.generatedSkills[0]
-      // Verify frontmatter was parsed correctly
       expect(skill.content).toContain("description: Command with complex frontmatter")
       expect(skill.content).toContain('argument-hint: "[ARG]"')
       expect(skill.content).toContain("- read_file")
       expect(skill.content).toContain("- write_file")
-      // Body should be transformed
       expect(skill.content).toContain("This is the body content.")
     })
 
-    test("handles frontmatter with colons in values", () => {
+    test("quotes parsed descriptions containing colons", () => {
       const bundle = convertClaudeToVibe({
         ...fixturePlugin,
         commands: [
           {
             name: "colon-test",
-            // No description on command, so it will use the frontmatter description
-            body: `---
-name: colon-test
-description: "Value: with multiple: colons"
----
-
-Body here.
-`,
+            description: "Value: with multiple: colons",
+            body: "Body here.",
             sourcePath: "/tmp/plugin/commands/colon.md",
           },
         ],
@@ -267,35 +272,6 @@ Body here.
       const skill = bundle.generatedSkills[0]
       expect(skill.content).toContain('description: "Value: with multiple: colons"')
       expect(skill.content).toContain("Body here.")
-    })
-
-    test("handles invalid YAML frontmatter with descriptive error", () => {
-      const warn = spyOn(console, "warn").mockImplementation(() => {})
-      const originalError = console.error
-      console.error = () => {} // Suppress error output
-
-      // This should throw a descriptive error
-      expect(() => {
-        convertClaudeToVibe({
-          ...fixturePlugin,
-          commands: [
-            {
-              name: "invalid-yaml",
-              description: "Invalid YAML test",
-              body: `---
-name: [invalid: yaml: syntax
----
-
-Body here.
-`,
-              sourcePath: "/tmp/plugin/commands/invalid.md",
-            },
-          ],
-        })
-      }).toThrow("Invalid YAML frontmatter")
-
-      console.error = originalError
-      warn.mockRestore()
     })
   })
 
@@ -598,6 +574,26 @@ Use the skill.
     expect(emptyPrefix.agents).toEqual([])
     expect(allowAll.agents[0]?.config.tools).toEqual({ bash: { permission: "always" } })
     expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  test("does not narrow a whole-Bash grant with a scoped Bash declaration", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    const plugin = {
+      ...fixturePlugin,
+      agents: [{
+        ...fixturePlugin.agents[0],
+        capabilities: ["Bash", "Bash(git status *)"],
+      }],
+    }
+
+    const subagent = convertClaudeToVibe(plugin, { agentType: "subagent" }).agents[0]
+    const primary = convertClaudeToVibe(plugin, { agentType: "agent" }).agents[0]
+
+    expect(subagent?.config.enabled_tools).toEqual(["bash"])
+    expect(subagent?.config.tools).toBeUndefined()
+    expect(primary?.config.enabled_tools).toEqual(["bash"])
+    expect(primary?.config.tools).toBeUndefined()
     warn.mockRestore()
   })
 })

@@ -54,6 +54,41 @@ describe("transformContentForVibe", () => {
     })
   })
 
+  test.each(["TaskCreated", "MyTaskList", "TaskListExtra", "PreTaskUpdate"])(
+    "does not replace task names inside the longer identifier %s",
+    (input) => {
+      expect(transformContentForVibe(input)).toBe(input)
+    },
+  )
+
+  test("preserves Markdown line breaks during prose cleanup", () => {
+    const input = "Run the tests\nand check the output"
+    expect(transformContentForVibe(input)).toBe(input)
+  })
+
+  test("preserves indented code blocks verbatim", () => {
+    const input = [
+      "Before TaskCreate",
+      "",
+      "    x = (a,)",
+      "    TaskCreated and TaskList",
+      "\tfoo(a,)",
+      "",
+      "After TaskUpdate",
+    ].join("\n")
+    const output = transformContentForVibe(input)
+
+    expect(output).toBe([
+      "Before task tracking",
+      "",
+      "    x = (a,)",
+      "    TaskCreated and TaskList",
+      "\tfoo(a,)",
+      "",
+      "After task tracking",
+    ].join("\n"))
+  })
+
   describe("Path transformations", () => {
     test("preserves Claude-specific paths that do not have a verified Vibe equivalent", () => {
       const input = "Check `.claude/launch.json` and .claude/skills/ce-work/SKILL.md"

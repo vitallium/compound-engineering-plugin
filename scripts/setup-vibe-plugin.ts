@@ -31,13 +31,17 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { expandHome, resolveVibeHome } from "../src/utils/resolve-home"
+import { formatFrontmatter, parseFrontmatter } from "../src/utils/frontmatter"
 import { qualifyVibeNativeSkillReferences } from "../src/utils/vibe-native"
+import { listVibeSkillDirectories } from "../src/utils/vibe-skills"
+import { convertAllowedTools } from "../src/converters/claude-to-vibe"
 
 const PLUGIN_NAME = "compound-engineering"
 const OWNER = "compound-engineering-vibe-setup"
@@ -155,14 +159,31 @@ function validateStagedTree(stage: string, skillNames: string[]): void {
   walk(stage)
 }
 
+function transformNativeMarkdown(content: string, sourcePath: string, skillNames: string[]): string {
+  const { data, body } = parseFrontmatter(content, sourcePath)
+  const restriction = convertAllowedTools(data["allowed-tools"] as string | string[] | undefined)
+  if (restriction.explicit && restriction.tools.length === 0) {
+    throw new Error(`Cannot convert ${sourcePath}: no supported whole-tool mapping remains`)
+  }
+  if (restriction.unsupported.length > 0) {
+    console.warn(`Warning: Vibe native skill ${sourcePath} omits unsupported or unrepresentable tool restrictions: ${restriction.unsupported.join(", ")}.`)
+  }
+  if (restriction.tools.length > 0) {
+    data["allowed-tools"] = restriction.tools
+  } else {
+    delete data["allowed-tools"]
+  }
+  return qualifyVibeNativeSkillReferences(formatFrontmatter(data, body), skillNames, PLUGIN_NAME)
+}
+
 function stageSkillTree(
   sourceSkills: string,
   stage: string,
   skillNames: string[],
   repoRoot: string,
 ): void {
-  const copyEntry = (source: string, destination: string) => {
-    const stat = lstatSync(source)
+  const copyEntry = (source: string, destination: string, followTopLevelSymlink = false) => {
+    const stat = followTopLevelSymlink ? statSync(source) : lstatSync(source)
     if (stat.isSymbolicLink()) {
       symlinkSync(readlinkSync(source), destination)
       return
@@ -180,7 +201,7 @@ function stageSkillTree(
     }
     if (source.endsWith(".md")) {
       const content = readFileSync(source, "utf8")
-      writeFileSync(destination, qualifyVibeNativeSkillReferences(content, skillNames, PLUGIN_NAME))
+      writeFileSync(destination, transformNativeMarkdown(content, source, skillNames))
     } else {
       copyFileSync(source, destination)
     }
@@ -188,7 +209,7 @@ function stageSkillTree(
 
   mkdirSync(stage, { recursive: true })
   for (const name of skillNames) {
-    copyEntry(path.join(sourceSkills, name), path.join(stage, name))
+    copyEntry(path.join(sourceSkills, name), path.join(stage, name), true)
   }
   writeFileSync(path.join(stage, OWNERSHIP_MARKER), `${JSON.stringify({
     owner: OWNER,
@@ -258,12 +279,10 @@ function main(): void {
     throw new Error(`Source skills directory not found: ${skillsSource}`)
   }
 
-  const entries = readdirSync(skillsSource, { withFileTypes: true })
-  const skillDirs = entries.filter((entry) => entry.isDirectory())
-  if (skillDirs.length === 0) {
+  const skillNames = listVibeSkillDirectories(skillsSource, { requireSkillFile: false })
+  if (skillNames.length === 0) {
     throw new Error(`No skill directories found in ${skillsSource}`)
   }
-  const skillNames = skillDirs.map((entry) => entry.name)
   for (const name of skillNames) {
     if (!existsSync(path.join(skillsSource, name, "SKILL.md"))) {
       throw new Error(`skills/${name} is missing SKILL.md`)

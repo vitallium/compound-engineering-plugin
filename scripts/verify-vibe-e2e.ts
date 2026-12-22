@@ -26,16 +26,19 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { load } from "js-yaml"
+import { listVibeSkillDirectories } from "../src/utils/vibe-skills"
 
 const REPO_ROOT = path.join(import.meta.dir, "..")
 const PLUGIN_NAME = "compound-engineering"
 const PROBE_SKILL_NAMES = ["e2e-router", "e2e-probe", "e2e-manual"] as const
+const PROBE_METADATA = { owner: "ce", nested: { key: "value" }, tags: ["native", "metadata"] }
 const SUPPORTED_VIBE_TOOLS = new Set([
   "agents.spawn",
   "ask_user_question",
@@ -263,11 +266,7 @@ function readJournal(journalDir: string): any[] {
 }
 
 function listSkillDirectories(skillsRoot: string): string[] {
-  if (!existsSync(skillsRoot)) return []
-  return readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && existsSync(path.join(skillsRoot, entry.name, "SKILL.md")))
-    .map((entry) => entry.name)
-    .sort()
+  return listVibeSkillDirectories(skillsRoot)
 }
 
 function skillMetadata(skillPath: string): Record<string, any> {
@@ -293,6 +292,23 @@ function skillExpectations(skillsRoot: string): SkillExpectation[] {
       userInvocable: metadata["user-invocable"] !== false,
     }
   })
+}
+
+function assertSupportedAllowedTools(metadata: Record<string, any>, directory: string): void {
+  const allowed = metadata["allowed-tools"]
+  if (allowed === undefined) return
+  assert(Array.isArray(allowed), `Allowed tools are not a list for ${directory}`)
+  for (const tool of allowed) {
+    assert(typeof tool === "string" && SUPPORTED_VIBE_TOOLS.has(tool), `Unsupported Vibe tool ${String(tool)} in ${directory}`)
+  }
+}
+
+function assertProbeMetadata(metadata: Record<string, any>, directory: string): void {
+  if (directory !== "e2e-probe") return
+  assert(
+    JSON.stringify(metadata.metadata) === JSON.stringify(PROBE_METADATA),
+    `Structured metadata changed for ${directory}`,
+  )
 }
 
 function sameStrings(actual: string[], expected: string[]): boolean {
@@ -348,6 +364,13 @@ When this skill is loaded, invoke the \`e2e-probe\` skill using the host skill t
     "e2e-probe": `---
 name: e2e-probe
 description: Verify a native skill invocation end to end.
+metadata:
+  owner: ce
+  nested:
+    key: value
+  tags:
+    - native
+    - metadata
 ---
 # E2E Probe
 When this skill is loaded, reply with exactly \`NATIVE_PLUGIN_PROBE_OK\` and do not call any other tool.
@@ -372,10 +395,19 @@ function createSourceFixture(): { sourceRoot: string; realSkillCount: number; ex
   const sourceRoot = path.join(runtimeRoot, "source")
   mkdirSync(path.join(sourceRoot, ".claude-plugin"), { recursive: true })
   mkdirSync(path.join(sourceRoot, ".vibe-plugin"), { recursive: true })
-  cpSync(path.join(REPO_ROOT, "skills"), path.join(sourceRoot, "skills"), {
+  const originalSkills = path.join(REPO_ROOT, "skills")
+  const fixtureSkills = path.join(sourceRoot, "skills")
+  cpSync(originalSkills, fixtureSkills, {
     recursive: true,
     verbatimSymlinks: true,
   })
+  for (const name of listVibeSkillDirectories(originalSkills, { requireSkillFile: false })) {
+    const original = path.join(originalSkills, name)
+    if (!lstatSync(original).isSymbolicLink()) continue
+    const copied = path.join(fixtureSkills, name)
+    unlinkSync(copied)
+    cpSync(realpathSync(original), copied, { recursive: true, verbatimSymlinks: true })
+  }
   cpSync(
     path.join(REPO_ROOT, ".claude-plugin", "plugin.json"),
     path.join(sourceRoot, ".claude-plugin", "plugin.json"),
@@ -407,6 +439,15 @@ capabilities:
   - Bash(git status *)
 ---
 You are a verification agent. When asked for the token, reply with exactly PRIMARY_AGENT_PROBE_OK and nothing else. Do not use tools.
+`,
+    "bash-union-probe": `---
+name: bash-union-probe
+description: Verify a whole-Bash grant is not narrowed by a scoped declaration
+capabilities:
+  - Bash
+  - Bash(git status *)
+---
+You are a verification agent. Reply with exactly BASH_UNION_PROBE_OK and nothing else. Do not use tools.
 `,
     "grep-mixed-probe": `---
 name: grep-mixed-probe
@@ -577,6 +618,11 @@ function runOfflinePhases(sourceRoot: string, agentSource: string, expectations:
     assert(realpathSync(link) === realpathSync(path.join(sourceRoot, ".vibe-plugin")), "Native plugin link targets the wrong tree")
     const nativeSkills = path.join(sourceRoot, ".vibe-plugin", "skills")
     assertStringSet(listSkillDirectories(nativeSkills), expectations.map((skill) => skill.directory), "Native skill inventory")
+    for (const skill of expectations) {
+      const metadata = skillMetadata(path.join(nativeSkills, skill.directory, "SKILL.md"))
+      assertSupportedAllowedTools(metadata, skill.directory)
+      assertProbeMetadata(metadata, skill.directory)
+    }
     const router = readFileSync(path.join(nativeSkills, "e2e-router", "SKILL.md"), "utf8")
     assert(router.includes("invoke the `compound-engineering:e2e-probe` skill"), "Native router reference was not qualified")
     assert(router.includes("```text\n/compound-engineering:e2e-probe\ncd /e2e-probe\n```"), "Native rewriting changed a fenced invocation or path")
@@ -641,13 +687,8 @@ function runOfflinePhases(sourceRoot: string, agentSource: string, expectations:
       assert(metadata.name === skill.name, `Converted name changed for ${skill.directory}`)
       assert((metadata["disable-model-invocation"] === true) === !skill.modelVisible, `Model invocation flag changed for ${skill.directory}`)
       assert((metadata["user-invocable"] !== false) === skill.userInvocable, `User invocation flag changed for ${skill.directory}`)
-      const allowed = metadata["allowed-tools"]
-      if (allowed !== undefined) {
-        assert(Array.isArray(allowed), `Allowed tools are not a list for ${skill.directory}`)
-        for (const tool of allowed) {
-          assert(typeof tool === "string" && SUPPORTED_VIBE_TOOLS.has(tool), `Unsupported Vibe tool ${String(tool)} in ${skill.directory}`)
-        }
-      }
+      assertSupportedAllowedTools(metadata, skill.directory)
+      assertProbeMetadata(metadata, skill.directory)
     }
     const router = readFileSync(path.join(convertedSkills, "e2e-router", "SKILL.md"), "utf8")
     assert(router.includes("invoke the `e2e-probe` skill"), "Converted router unexpectedly acquired a native namespace")
@@ -664,6 +705,9 @@ function runOfflinePhases(sourceRoot: string, agentSource: string, expectations:
     assert(primary.includes('enabled_tools = ["read_file"]'), "Primary tools were broadened")
     assert(!primary.includes("safety =") && !primary.includes("active_model ="), "Primary safety or model pin leaked")
     assert(!primary.includes("source-model-must-not-leak") && !primary.includes("bash"), "Primary restrictions leaked")
+    const bashUnion = readFileSync(path.join(agents, "bash-union-probe.toml"), "utf8")
+    assert(bashUnion.includes('enabled_tools = ["bash"]'), "Primary whole-Bash grant was not preserved")
+    assert(!bashUnion.includes("allowlist") && !bashUnion.includes('permission = "ask"'), "Primary whole-Bash grant was narrowed")
     const delegate = readFileSync(path.join(agents, "delegate-probe.toml"), "utf8")
     assert(delegate.includes('enabled_tools = ["agents.spawn", "self.wait"]'), "Delegation routes are incomplete")
     const delegatePrompt = readFileSync(path.join(primaryHome, "prompts", "delegate-probe.md"), "utf8")
@@ -688,6 +732,9 @@ function runOfflinePhases(sourceRoot: string, agentSource: string, expectations:
     assert(scoped.includes('enabled_tools = ["bash"]'), "Scoped subagent tools are wrong")
     assert(scoped.includes('permission = "ask"'), "Scoped Bash does not require approval by default")
     assert(scoped.includes('allowlist = ["git status", "git diff", "gh"]'), "Scoped Bash allowlist changed")
+    const bashUnion = readFileSync(path.join(subagentHome, "agents", "bash-union-probe.toml"), "utf8")
+    assert(bashUnion.includes('enabled_tools = ["bash"]'), "Subagent whole-Bash grant was not preserved")
+    assert(!bashUnion.includes("allowlist") && !bashUnion.includes('permission = "ask"'), "Subagent whole-Bash grant was narrowed")
     for (const name of ["grep-probe", "unsupported-probe", "empty-prefix-probe"]) {
       assert(!existsSync(path.join(subagentHome, "agents", `${name}.toml`)), `${name} should have been omitted`)
       assert(!existsSync(path.join(subagentHome, "prompts", `${name}.md`)), `${name} prompt should have been omitted`)
